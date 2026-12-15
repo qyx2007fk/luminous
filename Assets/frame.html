@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src about: blob:; child-src about: blob:; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'unsafe-inline' blob: data:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob: data:">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<style>
+html,body,iframe{margin:0;border:0;width:100%;height:100%;overflow:hidden;background:transparent;display:block}
+</style>
+<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="本地壁纸"></iframe>
+<script>
+const frame = document.querySelector('iframe');
+const currentConfig = { speed: 1, fps: 60, quality: 1.5 };
+let currentPaused = false;
+frame.addEventListener('load', () => {
+    try {
+        frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*');
+        frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*');
+    } catch (_) {}
+});
+function wallpaper(base64) {
+    const raw = atob(base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    frame.srcdoc = new TextDecoder('utf-8').decode(bytes);
+}
+function luminousPointer(x, y, active, down) {
+    if (!frame.contentWindow) return;
+    try { frame.contentWindow.postMessage({ type: 'luminous:pointer', x, y, active: !!active, down: !!down }, '*'); } catch (_) {}
+}
+function luminousConfig(speed, fps, quality) {
+    if (typeof speed === 'number') currentConfig.speed = speed;
+    if (typeof fps === 'number') currentConfig.fps = fps;
+    if (typeof quality === 'number') currentConfig.quality = quality;
+    if (!frame.contentWindow) return;
+    try { frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*'); } catch (_) {}
+}
+function luminousPause(paused) {
+    currentPaused = !!paused;
+    if (!frame.contentWindow) return;
+    try { frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*'); } catch (_) {}
+}
+</script>

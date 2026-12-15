@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>极境极光 · Luminous</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body,canvas{width:100%;height:100%;display:block;overflow:hidden;background:#030710}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  // Photorealistic 3D Volumetric Aurora Borealis over an Icelandic Mirror Fjord
+  // Inspired by 4K Nordic time-lapse wallpapers (emerald-mint -> glacier cyan -> royal violet vertical curtains).
+  const canvas = document.getElementById('c');
+  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  let speed = 1, maxFps = 60, qualityScale = 1.5, paused = false, rafId = 0, last = performance.now(), lastDraw = 0, needResize = true;
+  function schedule() { if (!paused && !rafId) { last = performance.now(); lastDraw = 0; rafId = requestAnimationFrame(loop); } }
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:config') {
+      if (typeof d.speed === 'number') speed = Math.max(0.2, Math.min(2.5, d.speed));
+      if (typeof d.fps === 'number' && d.fps > 0) maxFps = Math.max(15, Math.min(144, d.fps));
+      if (typeof d.quality === 'number' && d.quality > 0 && d.quality !== qualityScale) {
+        qualityScale = Math.max(0.5, Math.min(2.0, d.quality));
+        needResize = true;
+      }
+    }
+    if (d.type === 'luminous:pause') {
+      paused = !!d.paused;
+      if (paused && rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      else if (!paused) schedule();
+    }
+  });
+  window.addEventListener('resize', () => { needResize = true; });
+
+  if (!gl) return;
+  const vs = `attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`;
+  const fs = `
+  precision highp float;
+  uniform vec2 u_res;
+  uniform float u_time;
+
+  float hash12(vec2 p){
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+  float noise(vec2 p){
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f*f*(3.0 - 2.0*f);
+    return mix(mix(hash12(i), hash12(i + vec2(1.,0.)), u.x),
+               mix(hash12(i + vec2(0.,1.)), hash12(i + vec2(1.,1.)), u.x), u.y);
+  }
+  mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+  float fbm(vec2 p){
+    float v = 0.0, a = 0.5;
+    mat2 m = rot(0.55);
+    for(int i=0;i<4;i++){ v += a*noise(p); p = m * p * 2.04 + vec2(2.3, 4.1); a *= 0.48; }
+    return v;
+  }
+
+  // Smooth triangular folded wave for sharp, silky 3D volumetric aurora ribbons
+  float tri(float x){ return clamp(abs(fract(x) - 0.5), 0.01, 0.49); }
+  vec2 tri2(vec2 p){ return vec2(tri(p.x) + tri(p.y), tri(p.y + tri(p.x))); }
+  float triNoise(vec2 p, float t){
+    float z = 1.75, rz = 0.0;
+    vec2 bp = p;
+    for (int i = 0; i < 4; i++) {
+      vec2 dg = tri2(bp * 1.85) * 0.75;
+      dg = rot(t * 0.22) * dg;
+      p -= dg / z;
+      bp *= 1.3; z *= 0.45; p *= 1.21;
+      rz += tri(p.x + tri(p.y)) / z;
+      p = rot(0.95) * p;
+    }
+    return clamp(1.0 / pow(rz * 28.0, 1.32), 0.0, 0.55);
+  }
+
+  // Vivid, silky 3D volumetric aurora borealis curtains with vertical geomagnetic ray striations
+  vec4 volumetricAurora(vec3 rd, float t, float dither){
+    vec3 acc = vec3(0.0);
+    float totalA = 0.0;
+    float x = rd.x / max(0.35, -rd.z);
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float drift = t * (0.075 + fi * 0.022) * (mod(fi, 2.0) < 0.5 ? 1.0 : -0.8);
+      // Graceful sweeping S-curve aurora ribbon across the central fjord sky
+      float fold = sin(x * (1.75 + fi * 0.42) + drift + fbm(vec2(x * 0.95 + drift, fi * 3.1)) * 2.5);
+      float baseY = 0.14 + fi * 0.055 + fold * 0.068;
+      float dy = rd.y - baseY;
+
+      // Sharp glowing lower border tapering softly upward into tall vertical curtain rays
+      float curtain = exp(-max(-dy, 0.0) * 34.0) * exp(-max(dy, 0.0) * (5.2 + fi * 0.8));
+      float rays = 0.48 + 0.52 * sin(x * (16.0 + fi * 4.0) + fbm(vec2(x * 3.6 - drift, t * 0.22 + fi * 4.0)) * 7.5);
+      float density = smoothstep(0.18, 0.84, fbm(vec2(x * 1.45 - drift * 0.5, rd.y * 1.2 + fi * 2.3)));
+
+      float hGrad = clamp(dy * 4.2, 0.0, 1.0);
+      vec3 cBot = vec3(0.08, 0.98, 0.64); // Luminous emerald lower edge
+      vec3 cMid = vec3(0.12, 0.78, 0.98); // Glacier cyan
+      vec3 cTop = vec3(0.60, 0.26, 0.96); // High-altitude royal violet
+      vec3 c = mix(cBot, cMid, smoothstep(0.0, 0.45, hGrad));
+      c = mix(c, cTop, smoothstep(0.42, 0.98, hGrad));
+
+      float intensity = curtain * rays * density * (0.68 - fi * 0.09);
+      acc += c * intensity;
+      totalA += intensity;
+    }
+    return vec4(acc, clamp(totalA, 0.0, 1.0));
+  }
+
+  vec3 stars(vec3 rd, float t){
+    vec3 col = vec3(0.0);
+    vec2 sp = vec2(atan(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));
+    for (int l = 0; l < 2; l++) {
+      float sc = l == 0 ? 58.0 : 102.0;
+      vec2 gp = sp * sc + float(l) * 17.1;
+      vec2 id = floor(gp), gv = fract(gp) - 0.5;
+      float h = hash12(id);
+      if (h > 0.935) {
+        vec2 off = vec2(hash12(id + 3.1) - 0.5, hash12(id + 8.7) - 0.5) * 0.65;
+        float d = length(gv - off);
+        float tw = 0.65 + 0.35 * sin(t * (1.5 + h * 3.5) + h * 90.0);
+        float br = smoothstep(0.10, 0.0, d) * pow((h - 0.935) / 0.065, 1.3);
+        vec3 tint = mix(vec3(0.74, 0.88, 1.0), vec3(1.0, 0.94, 0.82), hash12(id + 11.4));
+        col += tint * br * tw * (l == 0 ? 1.1 : 0.68);
+      }
+    }
+    return col * smoothstep(0.02, 0.25, rd.y);
+  }
+
+  // Dramatic Icelandic jagged basalt fjord mountains framing the central mirror channel
+  float mountainH(float x){
+    float valley = 1.0 - 0.62 * exp(-pow((x - 0.06) * 2.2, 2.0));
+    float ridge1 = (1.0 - abs(noise(vec2(x * 2.4 + 1.3, 2.7)) * 2.0 - 1.0));
+    float ridge2 = fbm(vec2(x * 3.8 + 5.1, 1.1));
+    return (ridge1 * 0.14 + ridge2 * 0.11) * valley + 0.012;
+  }
+
+  vec3 renderSky(vec3 rd, float t, float dither){
+    float y = clamp(rd.y, 0.0, 1.0);
+    vec3 sky = mix(vec3(0.015, 0.042, 0.082), vec3(0.005, 0.012, 0.032), pow(y, 0.65));
+    sky += vec3(0.02, 0.10, 0.12) * exp(-y * 8.5) * 0.55;
+    sky += stars(rd, t);
+    vec4 aur = volumetricAurora(rd, t, dither);
+    sky = sky * (1.0 - clamp(aur.a * 0.45, 0.0, 0.7)) + aur.rgb;
+    return sky;
+  }
+
+  vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+
+  void main(){
+    vec2 uv = gl_FragCoord.xy / u_res;
+    float aspect = u_res.x / u_res.y;
+    vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+    float t = u_time;
+    float dither = hash12(gl_FragCoord.xy + fract(t) * 23.0);
+
+    float horizon = -0.14;
+    vec3 rd = normalize(vec3(p.x, p.y - horizon, -1.35));
+    vec3 col;
+
+    if (p.y >= horizon) {
+      col = renderSky(rd, t, dither);
+      // Distant snow-dusted Icelandic fjord peaks
+      float mh = mountainH(p.x);
+      float hAbove = p.y - horizon;
+      if (hAbove < mh) {
+        // Subtle green-cyan aurora ambient bounce on snow-dusted basalt slopes
+        float slope = clamp((mh - hAbove) * 14.0, 0.0, 1.0);
+        float snow = smoothstep(0.45, 0.78, fbm(vec2(p.x * 16.0, hAbove * 28.0)));
+        vec3 rock = vec3(0.012, 0.022, 0.036);
+        vec3 snowLit = vec3(0.08, 0.22, 0.24);
+        col = mix(snowLit, rock, 0.55 + 0.45 * (1.0 - snow) * slope);
+        col = mix(col, vec3(0.02, 0.06, 0.09), exp(-hAbove * 18.0) * 0.45);
+      }
+    } else {
+      // Mirror-calm dark glacial fjord water reflecting the 3D aurora & silhouetted peaks
+      float depth = clamp((horizon - p.y) / (0.5 + horizon), 0.0, 1.0);
+      float rip = sin(p.y * 150.0 - t * 1.4 + fbm(vec2(p.x * 6.0, p.y * 20.0 + t * 0.2)) * 4.5);
+      vec2 reflP = vec2(p.x + rip * 0.004 * (0.25 + depth), horizon + (horizon - p.y) * 1.15);
+      vec3 reflRd = normalize(vec3(reflP.x, max(0.005, reflP.y - horizon), -1.35));
+      vec3 refl = renderSky(reflRd, t, dither);
+      // Mountain reflection silhouette in fjord
+      float mh = mountainH(reflP.x);
+      if ((reflP.y - horizon) < mh) refl *= 0.14;
+      float fres = mix(0.45, 0.85, pow(1.0 - depth, 1.6));
+      col = mix(vec3(0.006, 0.015, 0.028), refl * 0.78, fres);
+      col += vec3(0.14, 0.82, 0.68) * smoothstep(0.86, 1.0, rip) * (1.0 - depth) * 0.07;
+    }
+
+    // Subtle shoreline glacier mist seam
+    col += vec3(0.06, 0.26, 0.26) * exp(-abs(p.y - horizon) * 58.0) * 0.36;
+
+    float vig = 1.0 - 0.30 * dot(uv - 0.5, uv - 0.5) * 1.8;
+    col = aces(col * vig);
+    col += (hash12(gl_FragCoord.xy + fract(t) * 60.0) - 0.5) / 145.0;
+    gl_FragColor = vec4(col, 1.0);
+  }`;
+
+  const c = (tp, s) => { const sh = gl.createShader(tp); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, c(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, c(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const uRes = gl.getUniformLocation(prog, 'u_res');
+  const uTime = gl.getUniformLocation(prog, 'u_time');
+
+  function applyResize() {
+    needResize = false;
+    const dpr = Math.min(devicePixelRatio || 1, qualityScale);
+    const w = Math.max(1, Math.floor(innerWidth * dpr));
+    const h = Math.max(1, Math.floor(innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+  }
+
+  let simTime = 0;
+  function loop(now) {
+    rafId = 0;
+    if (paused) return;
+    if (maxFps < 110 && lastDraw > 0 && (now - lastDraw) < (1000 / maxFps - 1.5)) {
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
+    lastDraw = now;
+    if (needResize) applyResize();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    simTime += dt * speed;
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    gl.uniform1f(uTime, simTime);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    rafId = requestAnimationFrame(loop);
+  }
+  schedule();
+})();
+</script>
+</body>
+</html>

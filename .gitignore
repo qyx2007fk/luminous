@@ -1,0 +1,17 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Build & distribution outputs
+build/
+dist/
+*.zip
+*.app/
+*.exe
+*.pdb
+*.log
