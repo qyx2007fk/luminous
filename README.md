@@ -1,4 +1,4 @@
-# Luminous 流光壁纸 3.1.2
+# Luminous 流光壁纸 3.1.3
 
 Luminous 在本机使用系统桌面图层播放壁纸。全部素材随应用提供，运行时无需联网、账号或服务器。
 
@@ -18,8 +18,8 @@ Luminous 在本机使用系统桌面图层播放壁纸。全部素材随应用�
 
 ## 安装与使用
 
-- **macOS 12 及以上**　解压 `Luminous-3.1.2-macOS.zip` 后将 `Luminous.app` 拖进「应用程序」。通用包适用于 Apple 芯片与 Intel。首次打开若提示未公证，前往「系统设置 → 隐私与安全性」确认打开即可。
-- **Windows 10 / 11**　解压 `Luminous-3.1.2-Windows-Installer.zip` 后双击 **`Install-Luminous.bat`** 启动图形化一键安装向导（免管理员权限，约 5~10 秒完成安装并创建快捷方式与卸载入口）。
+- **macOS 12 及以上**　解压 `Luminous-3.1.3-macOS.zip` 后将 `Luminous.app` 拖进「应用程序」。通用包适用于 Apple 芯片与 Intel。首次打开若提示未公证，前往「系统设置 → 隐私与安全性」确认打开即可。
+- **Windows 10 / 11**　解压 `Luminous-3.1.3-Windows-Installer.zip` 后双击 **`Install-Luminous.bat`** 启动图形化一键安装向导（免管理员权限，约 5~10 秒完成安装并创建快捷方式与卸载入口）。
 
 ## 实现与构建
 

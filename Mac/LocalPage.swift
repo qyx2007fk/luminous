@@ -463,7 +463,7 @@ final class LocalPage: NSView, WKNavigationDelegate {
             }
             self.applyPauseToWeb()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak webView] in
-                guard let self, let webView, self.browser == webView else { return }
+                guard let self, let webView, self.browser == webView, !self.paused else { return }
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.28
                     webView.animator().alphaValue = 1
@@ -480,5 +480,11 @@ final class LocalPage: NSView, WKNavigationDelegate {
             return
         }
         applyPauseToWeb()
+        if !paused, ready, let web = browser, web.alphaValue < 0.99 {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.24
+                web.animator().alphaValue = 1
+            }
+        }
     }
 }

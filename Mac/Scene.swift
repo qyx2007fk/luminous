@@ -532,9 +532,13 @@ final class Desktop: NSWindow {
     init(screen: NSScreen, scene: Scene, image: CGImage, preferences: Preferences) {
         canvas = Canvas(NSRect(origin: .zero, size: screen.frame.size))
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        setFrame(screen.frame, display: false)
+        setFrame(screen.frame, display: true)
         isReleasedWhenClosed = false
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+        canHide = false
+        isOpaque = true
+        backgroundColor = .black
+        // Sit directly beneath Finder's desktop icons and above all system wallpaper/video layers.
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) - 1)
         ignoresMouseEvents = true
         hasShadow = false
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]

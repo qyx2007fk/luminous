@@ -748,20 +748,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 win.canvas.sendMedia(lastMedia)
                 if !previous.isEmpty {
                     win.alphaValue = 0
-                    NSAnimationContext.runAnimationGroup { ctx in
+                    NSAnimationContext.runAnimationGroup({ ctx in
                         ctx.duration = 0.35
                         win.animator().alphaValue = 1
-                    }
+                    }, completionHandler: {
+                        win.alphaValue = 1
+                    })
                 }
                 return win
             }
         }
         if !previous.isEmpty && !desktops.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
-                previous.forEach { $0.canvas.setSpeed(0); $0.close() }
+                previous.forEach { $0.canvas.setSpeed(0); $0.orderOut(nil); $0.close() }
             }
         } else {
-            previous.forEach { $0.canvas.setSpeed(0); $0.close() }
+            previous.forEach { $0.canvas.setSpeed(0); $0.orderOut(nil); $0.close() }
         }
         refresh()
     }

@@ -56,10 +56,6 @@ final class FullscreenMonitor {
     private var timer: Timer?
     private(set) var isFullscreenActive = false
     private let onChange: (Bool) -> Void
-    private let ignoredOwners: Set<String> = [
-        "Finder", "Dock", "WindowServer", "ControlCenter",
-        "NotificationCenter", "SystemUIServer", "Wallpaper", "Luminous"
-    ]
 
     init(onChange: @escaping (Bool) -> Void) {
         self.onChange = onChange
@@ -89,14 +85,21 @@ final class FullscreenMonitor {
     private func detectFullscreen() -> Bool {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return false }
+        // Only treat a real frontmost regular app (never Dock/WindowServer/Finder/Luminous) as fullscreen.
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.activationPolicy == .regular else { return false }
         let myPid = ProcessInfo.processInfo.processIdentifier
+        if front.processIdentifier == myPid { return false }
+        if front.bundleIdentifier == "com.apple.finder" { return false }
+
+        let frontPid = front.processIdentifier
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
         for info in list {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer >= 0, layer < 25 else { continue }
-            if let pid = info[kCGWindowOwnerPID as String] as? Int32, pid == myPid { continue }
-            if let owner = info[kCGWindowOwnerName as String] as? String, ignoredOwners.contains(owner) { continue }
+            guard let pid = info[kCGWindowOwnerPID as String] as? Int32, pid == frontPid else { continue }
+            // Only normal app windows (layer == 0); ignore Dock/overlay layers (e.g. layer 20).
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
             if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.85 { continue }
             guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                   let w = boundsDict["Width"] as? Double,
@@ -104,7 +107,8 @@ final class FullscreenMonitor {
             for screen in screens {
                 let sw = Double(screen.frame.width)
                 let sh = Double(screen.frame.height)
-                if w >= sw * 0.97 && h >= sh * 0.97 {
+                // True macOS fullscreen covers the full display including the menu bar height.
+                if w >= sw - 2 && h >= sh - 2 {
                     return true
                 }
             }
