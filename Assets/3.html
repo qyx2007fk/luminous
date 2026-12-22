@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#070b12}
+html,body{width:100%;height:100%;overflow:hidden;background:#03060e}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 </style>
 </head>
@@ -13,19 +13,28 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 <script>
 (() => {
   const canvas = document.getElementById('gl');
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: false });
 
-  // Curated macOS-flagship-grade luxury silk palettes (base, ink1, ink2, ink3)
+  // 4 Apple-Pro / Editorial sculpted 3D silk-fold palettes (deep, mid, high, irid)
   const PALETTES = [
-    { bg: [0.04, 0.03, 0.025], c1: [0.92, 0.62, 0.24], c2: [0.68, 0.28, 0.16], c3: [0.98, 0.86, 0.56] }, // 琥珀鎏金
-    { bg: [0.02, 0.045, 0.08], c1: [0.16, 0.78, 0.72], c2: [0.14, 0.42, 0.88], c3: [0.64, 0.96, 0.90] }, // 深海极光
-    { bg: [0.025, 0.05, 0.055], c1: [0.18, 0.64, 0.54], c2: [0.08, 0.36, 0.44], c3: [0.76, 0.88, 0.72] }, // 水墨青绿
-    { bg: [0.055, 0.03, 0.075], c1: [0.88, 0.48, 0.72], c2: [0.46, 0.32, 0.86], c3: [0.98, 0.80, 0.90] }  // 樱雾粉紫
+    { // 0: 极光冰蓝 (Deep Midnight Indigo -> Royal Cobalt -> Glacial Cyan -> Violet-Pearl Rim)
+      deep: [0.015, 0.025, 0.075], mid: [0.06, 0.24, 0.68], high: [0.22, 0.78, 0.92], irid: [0.76, 0.56, 1.00]
+    },
+    { // 1: 鎏金丝缎 (Velvet Obsidian -> Burnished Bronze -> Champagne Gold -> Rose-Pearl Rim)
+      deep: [0.032, 0.018, 0.016], mid: [0.42, 0.18, 0.12], high: [0.95, 0.68, 0.34], irid: [1.00, 0.88, 0.72]
+    },
+    { // 2: 碧玉青岚 (Deep Ink Teal -> Emerald Jade -> Luminous Mint -> Warm Gold Rim)
+      deep: [0.012, 0.036, 0.046], mid: [0.04, 0.34, 0.38], high: [0.30, 0.86, 0.72], irid: [0.92, 0.86, 0.58]
+    },
+    { // 3: 暮樱流紫 (Abyssal Plum -> Amethyst Violet -> Rose Sakura -> Cyan-Pearl Rim)
+      deep: [0.028, 0.014, 0.058], mid: [0.32, 0.12, 0.58], high: [0.92, 0.42, 0.68], irid: [0.62, 0.88, 1.00]
+    }
   ];
 
-  let props = { palette: '0', visc: '55', mouse: '1', audio: '1', _clock: '0', _music: '1' };
+  let props = { palette: '0', flow: '55', mouse: '1', audio: '1', _clock: '0', _music: '1' };
   let speed = 1, maxFps = 60, quality = 1.5, paused = false;
-  let ptr = { x: 0.5, y: 0.5, px: 0.5, py: 0.5, active: false, down: false, hasPrev: false };
+  let ptr = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5, active: false, down: false, wasDown: false };
+  let pulse = { x: 0.5, y: 0.5, t: 9.0, amp: 0.0 };
   let audio = { level: 0, bass: 0, mid: 0, high: 0, beat: 0, active: false };
   let t = 0, lastTs = 0;
 
@@ -34,179 +43,148 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       type: 'luminous:schema',
       interactive: true,
       controls: [
-        { id: 'palette', label: '艺术配色', type: 'select', options: ['琥珀鎏金', '深海极光', '水墨青绿', '樱雾粉紫'], default: '0' },
-        { id: 'visc', label: '流体柔滑', type: 'slider', min: 15, max: 95, default: '55' },
-        { id: 'mouse', label: '鼠标搅动', type: 'toggle', default: '1' },
-        { id: 'audio', label: '音频注入', type: 'toggle', default: '1' },
+        { id: 'palette', label: '丝缎配色', type: 'select', options: ['极光冰蓝', '鎏金丝缎', '碧玉青岚', '暮樱流紫'], default: '0' },
+        { id: 'flow', label: '折光幅度', type: 'slider', min: 15, max: 100, default: '55' },
+        { id: 'mouse', label: '触波互动', type: 'toggle', default: '1' },
+        { id: 'audio', label: '音频律动', type: 'toggle', default: '1' },
         { id: '_clock', label: '桌面时钟', type: 'select', options: ['关闭', '极简', '纤细', '大字'], default: '0' },
         { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
       ]
     }, '*');
   }
 
-  // True WebGL2 Navier-Stokes GPU Fluid Simulation
-  const extFloat = gl && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
-  const extLinear = gl && (gl.getExtension('OES_texture_float_linear') || gl.getExtension('OES_texture_half_float_linear'));
-  if (!gl || !extFloat) {
-    // Graceful animated silk fallback if float FBOs are unavailable
-    fallbackSilk();
-    reportSchema();
-    return;
-  }
+  if (!gl) { reportSchema(); return; }
 
-  const SIM_W = 128, SIM_H = 128;
-  let DYE_W = 512, DYE_H = 512;
-
-  const baseVS = `#version 300 es
-  layout(location = 0) in vec2 aPos;
-  out vec2 vUv;
+  const vsSrc = `
+  attribute vec2 aPos;
+  varying vec2 vUv;
   void main(){
     vUv = aPos * 0.5 + 0.5;
     gl_Position = vec4(aPos, 0.0, 1.0);
   }`;
 
-  const splatFS = `#version 300 es
+  // Sculpted 3D Architectural Satin-Silk Fold Heightfield (macOS Pro Display aesthetic)
+  // Deep velvety shadow troughs + smooth coherent S-curved silk pleats + razor-crisp Fresnel studio specular
+  const fsSrc = `
   precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uTarget;
-  uniform float uAspect;
-  uniform vec2 uPoint;
-  uniform vec3 uColor;
-  uniform float uRadius;
-  void main(){
-    vec2 p = vUv - uPoint;
-    p.x *= uAspect;
-    float s = exp(-dot(p, p) / uRadius);
-    vec3 base = texture(uTarget, vUv).xyz;
-    o = vec4(base + s * uColor, 1.0);
-  }`;
+  varying vec2 vUv;
+  uniform vec2 uRes;
+  uniform float uTime;
+  uniform float uFlow;
+  uniform vec2 uMouse;
+  uniform float uMousePow;
+  uniform vec2 uPulsePos;
+  uniform float uPulseTime;
+  uniform float uPulseAmp;
+  uniform float uBass;
+  uniform float uHigh;
+  uniform vec3 uDeep;
+  uniform vec3 uMid;
+  uniform vec3 uHighCol;
+  uniform vec3 uIrid;
 
-  const advectFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uVel;
-  uniform sampler2D uSrc;
-  uniform vec2 uTexel;
-  uniform float uDt;
-  uniform float uDissip;
-  void main(){
-    vec2 coord = vUv - uDt * texture(uVel, vUv).xy * uTexel;
-    o = texture(uSrc, coord) * uDissip;
-  }`;
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
 
-  const curlFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uVel;
-  uniform vec2 uTexel;
-  void main(){
-    float L = texture(uVel, vUv - vec2(uTexel.x, 0.0)).y;
-    float R = texture(uVel, vUv + vec2(uTexel.x, 0.0)).y;
-    float T = texture(uVel, vUv + vec2(0.0, uTexel.y)).x;
-    float B = texture(uVel, vUv - vec2(0.0, uTexel.y)).x;
-    o = vec4(0.5 * (R - L - T + B), 0.0, 0.0, 1.0);
-  }`;
+  // Smooth coherent 3D draped satin-silk surface height
+  float silkHeight(vec2 p, float T, float amp) {
+    // Rotate into sweeping diagonal studio composition
+    float a = -0.42;
+    vec2 q = vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a));
 
-  const vortFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uVel;
-  uniform sampler2D uCurl;
-  uniform vec2 uTexel;
-  uniform float uCurlAmt;
-  uniform float uDt;
-  void main(){
-    float L = texture(uCurl, vUv - vec2(uTexel.x, 0.0)).x;
-    float R = texture(uCurl, vUv + vec2(uTexel.x, 0.0)).x;
-    float T = texture(uCurl, vUv + vec2(0.0, uTexel.y)).x;
-    float B = texture(uCurl, vUv - vec2(0.0, uTexel.y)).x;
-    float C = texture(uCurl, vUv).x;
-    vec2 force = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L));
-    force /= length(force) + 0.0001;
-    force *= uCurlAmt * C;
-    vec2 v = texture(uVel, vUv).xy + force * uDt;
-    o = vec4(clamp(v, -1000.0, 1000.0), 0.0, 1.0);
-  }`;
+    // Grand flowing S-curve domain warp (coherent, architectural, never noisy!)
+    float w1 = sin(q.x * 1.15 + T * 0.24) * 0.48 + cos(q.y * 0.95 - T * 0.18) * 0.32;
+    float w2 = sin(q.x * 0.65 - q.y * 0.85 + T * 0.16) * 0.42;
+    vec2 wq = q + vec2(w2 * 0.45, w1 * (0.42 + amp * 0.28));
 
-  const divFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uVel;
-  uniform vec2 uTexel;
-  void main(){
-    float L = texture(uVel, vUv - vec2(uTexel.x, 0.0)).x;
-    float R = texture(uVel, vUv + vec2(uTexel.x, 0.0)).x;
-    float T = texture(uVel, vUv + vec2(0.0, uTexel.y)).y;
-    float B = texture(uVel, vUv - vec2(0.0, uTexel.y)).y;
-    vec2 C = texture(uVel, vUv).xy;
-    if (vUv.x - uTexel.x < 0.0) L = -C.x;
-    if (vUv.x + uTexel.x > 1.0) R = -C.x;
-    if (vUv.y + uTexel.y > 1.0) T = -C.y;
-    if (vUv.y - uTexel.y < 0.0) B = -C.y;
-    o = vec4(0.5 * (R - L + T - B), 0.0, 0.0, 1.0);
-  }`;
+    // Nested smooth satin drapery pleats (sharp crests + deep sculpted valleys)
+    float phase = wq.y * 3.15 + sin(wq.x * 1.45 - T * 0.22) * 1.15;
+    float fold1 = sin(phase);
+    float fold2 = sin(phase * 1.85 + 1.2 + cos(wq.x * 0.9 + T * 0.15) * 0.8) * 0.42;
+    float fold3 = cos(wq.y * 1.35 - wq.x * 0.75 + T * 0.14) * 0.55;
 
-  const pressFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uPress;
-  uniform sampler2D uDiv;
-  uniform vec2 uTexel;
-  void main(){
-    float L = texture(uPress, vUv - vec2(uTexel.x, 0.0)).x;
-    float R = texture(uPress, vUv + vec2(uTexel.x, 0.0)).x;
-    float T = texture(uPress, vUv + vec2(0.0, uTexel.y)).x;
-    float B = texture(uPress, vUv - vec2(0.0, uTexel.y)).x;
-    float d = texture(uDiv, vUv).x;
-    o = vec4((L + R + B + T - d) * 0.25, 0.0, 0.0, 1.0);
-  }`;
+    // Sculpt smooth ridges (pow curve deepens shadow troughs & sharpens satin crests)
+    float h = (fold1 * 0.56 + fold2 * 0.34 + fold3 * 0.38);
+    // Subtle micro-ripple sheen
+    h += sin(wq.y * 6.8 + wq.x * 1.8 - T * 0.35) * 0.045;
+    return h;
+  }
 
-  const gradFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uPress;
-  uniform sampler2D uVel;
-  uniform vec2 uTexel;
-  void main(){
-    float L = texture(uPress, vUv - vec2(uTexel.x, 0.0)).x;
-    float R = texture(uPress, vUv + vec2(uTexel.x, 0.0)).x;
-    float T = texture(uPress, vUv + vec2(0.0, uTexel.y)).x;
-    float B = texture(uPress, vUv - vec2(0.0, uTexel.y)).x;
-    vec2 v = texture(uVel, vUv).xy - vec2(R - L, T - B);
-    o = vec4(v, 0.0, 1.0);
-  }`;
+  void main() {
+    float aspect = uRes.x / max(1.0, uRes.y);
+    vec2 uv = vUv;
+    vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 1.55;
 
-  const displayFS = `#version 300 es
-  precision highp float;
-  in vec2 vUv;
-  out vec4 o;
-  uniform sampler2D uDye;
-  uniform vec2 uTexel;
-  uniform vec3 uBg;
-  void main(){
-    vec3 c = texture(uDye, vUv).rgb;
-    vec3 cL = texture(uDye, vUv - vec2(uTexel.x, 0.0)).rgb;
-    vec3 cR = texture(uDye, vUv + vec2(uTexel.x, 0.0)).rgb;
-    vec3 cT = texture(uDye, vUv + vec2(0.0, uTexel.y)).rgb;
-    vec3 cB = texture(uDye, vUv - vec2(0.0, uTexel.y)).rgb;
-    // Silk sheen shading from dye density gradient
-    float dx = length(cR) - length(cL);
-    float dy = length(cT) - length(cB);
-    vec3 n = normalize(vec3(dx * 2.4, dy * 2.4, 0.35));
-    float spec = pow(max(0.0, dot(n, normalize(vec3(0.35, 0.55, 1.0)))), 14.0);
-    float diff = 0.78 + 0.28 * dot(n, normalize(vec3(-0.3, 0.6, 0.8)));
-    vec3 col = uBg + c * diff + vec3(spec * 0.22) * smoothstep(0.05, 0.6, length(c));
-    // Filmic soft ACES tone curve for luxury non-clipped silk
+    // Interactive cursor gravitational drape push
+    vec2 mp = (uMouse - 0.5) * vec2(aspect, 1.0) * 1.55;
+    vec2 dM = p - mp;
+    float rM = length(dM);
+    float warpM = exp(-rM * rM * 2.8) * uMousePow;
+    p -= dM * warpM * 0.24;
+
+    // Click outward silk ripple
+    vec2 pp = (uPulsePos - 0.5) * vec2(aspect, 1.0) * 1.55;
+    float rP = length(p - pp);
+    float ringD = rP - uPulseTime * 0.78;
+    float ringW = exp(-ringD * ringD * 26.0) * exp(-uPulseTime * 1.1) * uPulseAmp;
+
+    float T = uTime;
+    float amp = uFlow + uBass * 0.32;
+
+    // Compute analytic finite-difference 3D surface normal for true studio lighting
+    float eps = 0.008;
+    float hC = silkHeight(p, T, amp) + sin(ringD * 18.0) * ringW * 0.24;
+    float hX = silkHeight(p + vec2(eps, 0.0), T, amp) + sin((length(p + vec2(eps,0.0) - pp) - uPulseTime * 0.78) * 18.0) * ringW * 0.24;
+    float hY = silkHeight(p + vec2(0.0, eps), T, amp) + sin((length(p + vec2(0.0,eps) - pp) - uPulseTime * 0.78) * 18.0) * ringW * 0.24;
+
+    vec3 N = normalize(vec3((hC - hX) / eps * 0.58, (hC - hY) / eps * 0.58, 1.0));
+    vec3 V = vec3(0.0, 0.0, 1.0);
+
+    // Three-point studio lighting (key + fill + back rim)
+    vec3 Lkey = normalize(vec3(-0.48, 0.68, 0.58));
+    vec3 Lrim = normalize(vec3(0.72, -0.52, 0.42));
+    vec3 Ltop = normalize(vec3(0.10, 0.85, 0.48));
+
+    float diffKey = max(0.0, dot(N, Lkey));
+    float diffRim = max(0.0, dot(N, Lrim));
+    float halfKey = max(0.0, dot(N, normalize(Lkey + V)));
+    float halfRim = max(0.0, dot(N, normalize(Lrim + V)));
+    float halfTop = max(0.0, dot(N, normalize(Ltop + V)));
+
+    // Anisotropic satin sheen + crisp specular highlight
+    float specBroad = pow(halfKey, 8.0) * 0.55 + pow(halfTop, 12.0) * 0.35;
+    float specSharp = pow(halfKey, 46.0) * 0.85 + pow(halfRim, 32.0) * 0.48;
+    float fresnel = pow(1.0 - max(0.0, dot(N, V)), 3.2);
+
+    // Height-based velvety ambient occlusion (deep obsidian shadow troughs!)
+    float crest = smoothstep(-0.75, 0.95, hC);
+    float ao = smoothstep(-1.15, 0.35, hC);
+
+    // Rich jewel-like color ramp across sculpted folds
+    vec3 col = mix(uDeep * 0.55, uMid, smoothstep(0.05, 0.62, crest) * (0.35 + 0.65 * diffKey));
+    col = mix(col, uHighCol, smoothstep(0.42, 0.96, crest) * (0.28 + 0.72 * diffKey));
+
+    // Thin-film iridescent rim along grazing slopes (Apple Pro signature!)
+    col += uIrid * (fresnel * (0.58 + 0.25 * uBass) + diffRim * (0.24 + 0.20 * crest));
+
+    // Satin broad sheen & razor-crisp studio specular catchlights
+    col += mix(uHighCol, vec3(1.0), 0.55) * specBroad * (0.52 + 0.28 * uBass) * ao;
+    col += mix(uIrid, vec3(1.0), 0.75) * specSharp * (0.72 + 0.30 * uBass);
+
+    // Deepen valleys for dramatic architectural luxury contrast
+    col *= (0.28 + 0.82 * ao);
+
+    // Click ripple subtle shimmer
+    col += mix(uHighCol, vec3(1.0), 0.6) * abs(ringW) * 0.28;
+
+    // Graceful edge vignette + ACES filmic tone curve + micro-dither
+    float vig = 1.0 - 0.38 * dot(uv - 0.5, uv - 0.5);
+    col *= vig;
     col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
-    float vig = 1.0 - 0.32 * dot(vUv - 0.5, vUv - 0.5);
-    o = vec4(pow(max(col * vig, 0.0), vec3(0.95)), 1.0);
+    col = pow(max(col, 0.0), vec3(0.96));
+    float dither = (hash(gl_FragCoord.xy + fract(T)) - 0.5) / 255.0;
+    gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
   }`;
 
   function compile(type, src) {
@@ -215,271 +193,97 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     gl.compileShader(sh);
     return sh;
   }
-  function makeProg(fsSrc) {
-    const p = gl.createProgram();
-    gl.attachShader(p, compile(gl.VERTEX_SHADER, baseVS));
-    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
-    gl.linkProgram(p);
-    const u = {};
-    const cnt = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < cnt; i++) {
-      const info = gl.getActiveUniform(p, i);
-      u[info.name] = gl.getUniformLocation(p, info.name);
-    }
-    return { p, u };
-  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
 
-  const quad = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-  const pSplat = makeProg(splatFS);
-  const pAdvect = makeProg(advectFS);
-  const pCurl = makeProg(curlFS);
-  const pVort = makeProg(vortFS);
-  const pDiv = makeProg(divFS);
-  const pPress = makeProg(pressFS);
-  const pGrad = makeProg(gradFS);
-  const pDisp = makeProg(displayFS);
+  const U = {};
+  ['uRes','uTime','uFlow','uMouse','uMousePow','uPulsePos','uPulseTime','uPulseAmp','uBass','uHigh','uDeep','uMid','uHighCol','uIrid']
+    .forEach(k => U[k] = gl.getUniformLocation(prog, k));
 
-  function createFBO(w, h, internalFmt, fmt, filter) {
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, gl.HALF_FLOAT, null);
-    const fbo = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    return { tex, fbo, w, h };
-  }
-  function createDouble(w, h, internalFmt, fmt, filter) {
-    let a = createFBO(w, h, internalFmt, fmt, filter);
-    let b = createFBO(w, h, internalFmt, fmt, filter);
-    return {
-      get r() { return a; }, get w() { return b; },
-      swap() { const tmp = a; a = b; b = tmp; }
-    };
-  }
-
-  const filt = gl.LINEAR;
-  let vel = createDouble(SIM_W, SIM_H, gl.RG16F, gl.RG, filt);
-  let dye = createDouble(DYE_W, DYE_H, gl.RGBA16F, gl.RGBA, filt);
-  let curl = createFBO(SIM_W, SIM_H, gl.R16F, gl.RED, gl.NEAREST);
-  let div = createFBO(SIM_W, SIM_H, gl.R16F, gl.RED, gl.NEAREST);
-  let press = createDouble(SIM_W, SIM_H, gl.R16F, gl.RED, gl.NEAREST);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, dye.r.fbo);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    fallbackSilk();
-    reportSchema();
-    return;
-  }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-  function blit(target) {
-    if (target) {
-      gl.viewport(0, 0, target.w, target.h);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-    } else {
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    }
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  }
-  function use(prog) {
-    gl.useProgram(prog.p);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  }
-  function bindTex(unit, tex) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    return unit;
-  }
-
-  function splat(x, y, dx, dy, color, radius) {
-    const aspect = canvas.width / Math.max(1, canvas.height);
-    use(pSplat);
-    gl.uniform1i(pSplat.u.uTarget, bindTex(0, vel.r.tex));
-    gl.uniform1f(pSplat.u.uAspect, aspect);
-    gl.uniform2f(pSplat.u.uPoint, x, y);
-    gl.uniform3f(pSplat.u.uColor, dx, dy, 0);
-    gl.uniform1f(pSplat.u.uRadius, radius);
-    blit(vel.w); vel.swap();
-
-    gl.uniform1i(pSplat.u.uTarget, bindTex(0, dye.r.tex));
-    gl.uniform3f(pSplat.u.uColor, color[0], color[1], color[2]);
-    gl.uniform1f(pSplat.u.uRadius, radius * 1.4);
-    blit(dye.w); dye.swap();
+  let curPal = JSON.parse(JSON.stringify(PALETTES[0]));
+  function lerp3(dst, src, k) {
+    dst[0] += (src[0] - dst[0]) * k;
+    dst[1] += (src[1] - dst[1]) * k;
+    dst[2] += (src[2] - dst[2]) * k;
   }
 
   function resize() {
     const dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
     canvas.width = Math.max(1, Math.floor(innerWidth * dpr));
     canvas.height = Math.max(1, Math.floor(innerHeight * dpr));
+    gl.viewport(0, 0, canvas.width, canvas.height);
   }
   addEventListener('resize', resize);
   resize();
 
-  function pickPalette() {
-    const i = Math.max(0, Math.min(PALETTES.length - 1, parseInt(props.palette || '0', 10) || 0));
-    return PALETTES[i];
-  }
+  let mousePow = 0, smoothBass = 0, smoothHigh = 0;
 
-  // Seed initial luxurious silk ribbons immediately on load
-  function seed() {
-    const pal = pickPalette();
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.4;
-      const x = 0.5 + Math.cos(a) * 0.24;
-      const y = 0.5 + Math.sin(a) * 0.22;
-      const col = i % 3 === 0 ? pal.c1 : i % 3 === 1 ? pal.c2 : pal.c3;
-      splat(x, y, -Math.sin(a) * 160, Math.cos(a) * 160, [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55], 0.008);
-    }
-  }
-  seed();
-
-  function step(ts) {
-    requestAnimationFrame(step);
+  function frame(ts) {
+    requestAnimationFrame(frame);
     if (paused) return;
     if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
-    const rawDt = lastTs ? Math.min(0.033, (ts - lastTs) / 1000) : 0.016;
+    const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
     lastTs = ts;
-    const dt = rawDt * speed;
-    t += dt;
+    t += dt * speed;
 
-    const pal = pickPalette();
-    const visc = (parseFloat(props.visc || '55') || 55) / 100;
-    const velDissip = 0.965 + (1 - visc) * 0.025;
-    const dyeDissip = 0.986 + visc * 0.009;
+    const targetPal = PALETTES[Math.max(0, Math.min(PALETTES.length - 1, parseInt(props.palette || '0', 10) || 0))];
+    const pk = Math.min(1, dt * 3.5);
+    lerp3(curPal.deep, targetPal.deep, pk);
+    lerp3(curPal.mid,  targetPal.mid,  pk);
+    lerp3(curPal.high, targetPal.high, pk);
+    lerp3(curPal.irid, targetPal.irid, pk);
 
-    // Gentle autonomous silk currents (two counter-weaving orbital emitters)
-    for (let k = 0; k < 2; k++) {
-      const ph = t * (0.28 + k * 0.11) + k * 3.14;
-      const ex = 0.5 + Math.cos(ph) * 0.30 + Math.sin(ph * 1.7) * 0.08;
-      const ey = 0.5 + Math.sin(ph * 0.85) * 0.26;
-      const vx = (-Math.sin(ph) * 0.30 + Math.cos(ph * 1.7) * 0.13) * 85;
-      const vy = (Math.cos(ph * 0.85) * 0.22) * 85;
-      const col = k === 0 ? pal.c1 : pal.c2;
-      const boost = (props.audio !== '0' && audio.active) ? (1.0 + audio.bass * 1.8) : 1.0;
-      splat(ex, ey, vx * boost, vy * boost, [col[0] * 0.065 * boost, col[1] * 0.065 * boost, col[2] * 0.065 * boost], 0.0055);
+    const mouseOn = props.mouse !== '0';
+    const mx = mouseOn && ptr.active ? ptr.x : 0.5;
+    const my = mouseOn && ptr.active ? (1.0 - ptr.y) : 0.5;
+    ptr.sx += (mx - ptr.sx) * Math.min(1, dt * 4.5);
+    ptr.sy += (my - ptr.sy) * Math.min(1, dt * 4.5);
+    mousePow += ((mouseOn && ptr.active ? 1.0 : 0.0) - mousePow) * Math.min(1, dt * 3.2);
+
+    if (mouseOn && ptr.active && ptr.down && !ptr.wasDown) {
+      pulse.x = ptr.x; pulse.y = 1.0 - ptr.y; pulse.t = 0.0; pulse.amp = 1.0;
+    }
+    ptr.wasDown = ptr.down;
+    pulse.t += dt * speed;
+
+    const audioOn = props.audio !== '0' && audio.active;
+    smoothBass += ((audioOn ? audio.bass : 0) - smoothBass) * Math.min(1, dt * 10);
+    smoothHigh += ((audioOn ? audio.high : 0) - smoothHigh) * Math.min(1, dt * 10);
+    if (audioOn && audio.beat > 0.52 && pulse.t > 0.7) {
+      pulse.x = 0.5 + Math.cos(t) * 0.16;
+      pulse.y = 0.5 + Math.sin(t) * 0.12;
+      pulse.t = 0.0;
+      pulse.amp = 0.72 * audio.beat;
     }
 
-    // Audio beat plume from center depths
-    if (props.audio !== '0' && audio.active && audio.beat > 0.38) {
-      const a = t * 2.4;
-      const bx = 0.5 + Math.cos(a) * 0.14;
-      const by = 0.5 + Math.sin(a) * 0.14;
-      const c = pal.c3;
-      const f = 140 * audio.beat;
-      splat(bx, by, Math.cos(a) * f, Math.sin(a) * f, [c[0] * 0.18 * audio.beat, c[1] * 0.18 * audio.beat, c[2] * 0.18 * audio.beat], 0.0045);
-    }
+    const flow = (parseFloat(props.flow || '55') || 55) / 100;
 
-    // Mouse silk stir
-    if (props.mouse !== '0' && ptr.active && ptr.hasPrev) {
-      const dx = (ptr.x - ptr.px) * 1400;
-      const dy = (ptr.py - ptr.y) * 1400; // flip Y for WebGL
-      if (dx * dx + dy * dy > 2) {
-        const c = ptr.down ? pal.c3 : pal.c1;
-        splat(ptr.x, 1.0 - ptr.y, dx, dy, [c[0] * 0.16, c[1] * 0.16, c[2] * 0.16], ptr.down ? 0.0045 : 0.0028);
-      }
-    }
-    ptr.px = ptr.x; ptr.py = ptr.y; ptr.hasPrev = ptr.active;
-
-    const texelSim = [1 / SIM_W, 1 / SIM_H];
-    // Curl
-    use(pCurl);
-    gl.uniform2f(pCurl.u.uTexel, texelSim[0], texelSim[1]);
-    gl.uniform1i(pCurl.u.uVel, bindTex(0, vel.r.tex));
-    blit(curl);
-
-    // Vorticity confinement
-    use(pVort);
-    gl.uniform2f(pVort.u.uTexel, texelSim[0], texelSim[1]);
-    gl.uniform1i(pVort.u.uVel, bindTex(0, vel.r.tex));
-    gl.uniform1i(pVort.u.uCurl, bindTex(1, curl.tex));
-    gl.uniform1f(pVort.u.uCurlAmt, 22.0 * (1.2 - visc * 0.6));
-    gl.uniform1f(pVort.u.uDt, dt);
-    blit(vel.w); vel.swap();
-
-    // Divergence
-    use(pDiv);
-    gl.uniform2f(pDiv.u.uTexel, texelSim[0], texelSim[1]);
-    gl.uniform1i(pDiv.u.uVel, bindTex(0, vel.r.tex));
-    blit(div);
-
-    // Pressure Jacobi iterations (14 passes = silky smooth & fast)
-    use(pPress);
-    gl.uniform2f(pPress.u.uTexel, texelSim[0], texelSim[1]);
-    gl.uniform1i(pPress.u.uDiv, bindTex(1, div.tex));
-    for (let i = 0; i < 14; i++) {
-      gl.uniform1i(pPress.u.uPress, bindTex(0, press.r.tex));
-      blit(press.w); press.swap();
-    }
-
-    // Subtract pressure gradient
-    use(pGrad);
-    gl.uniform2f(pGrad.u.uTexel, texelSim[0], texelSim[1]);
-    gl.uniform1i(pGrad.u.uPress, bindTex(0, press.r.tex));
-    gl.uniform1i(pGrad.u.uVel, bindTex(1, vel.r.tex));
-    blit(vel.w); vel.swap();
-
-    // Advect velocity
-    use(pAdvect);
-    gl.uniform2f(pAdvect.u.uTexel, texelSim[0], texelSim[1]);
-    gl.uniform1i(pAdvect.u.uVel, bindTex(0, vel.r.tex));
-    gl.uniform1i(pAdvect.u.uSrc, bindTex(1, vel.r.tex));
-    gl.uniform1f(pAdvect.u.uDt, dt);
-    gl.uniform1f(pAdvect.u.uDissip, velDissip);
-    blit(vel.w); vel.swap();
-
-    // Advect dye
-    gl.uniform2f(pAdvect.u.uTexel, 1 / DYE_W, 1 / DYE_H);
-    gl.uniform1i(pAdvect.u.uVel, bindTex(0, vel.r.tex));
-    gl.uniform1i(pAdvect.u.uSrc, bindTex(1, dye.r.tex));
-    gl.uniform1f(pAdvect.u.uDt, dt);
-    gl.uniform1f(pAdvect.u.uDissip, dyeDissip);
-    blit(dye.w); dye.swap();
-
-    // Final silk display pass
-    use(pDisp);
-    gl.uniform1i(pDisp.u.uDye, bindTex(0, dye.r.tex));
-    gl.uniform2f(pDisp.u.uTexel, 1 / DYE_W, 1 / DYE_H);
-    gl.uniform3f(pDisp.u.uBg, pal.bg[0], pal.bg[1], pal.bg[2]);
-    blit(null);
-  }
-
-  function fallbackSilk() {
-    const c2d = canvas.getContext('2d');
-    if (!c2d) return;
-    let ft = 0;
-    function loop() {
-      requestAnimationFrame(loop);
-      if (paused) return;
-      ft += 0.016 * speed;
-      const w = canvas.width = Math.max(1, innerWidth);
-      const h = canvas.height = Math.max(1, innerHeight);
-      const pal = pickPalette();
-      c2d.fillStyle = `rgb(${(pal.bg[0]*255)|0},${(pal.bg[1]*255)|0},${(pal.bg[2]*255)|0})`;
-      c2d.fillRect(0, 0, w, h);
-      c2d.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 4; i++) {
-        const cx = w * (0.5 + 0.28 * Math.sin(ft * (0.4 + i * 0.12) + i * 1.6));
-        const cy = h * (0.5 + 0.24 * Math.cos(ft * (0.32 + i * 0.1) + i * 2.1));
-        const col = i % 2 === 0 ? pal.c1 : pal.c2;
-        const g = c2d.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.45);
-        g.addColorStop(0, `rgba(${(col[0]*255)|0},${(col[1]*255)|0},${(col[2]*255)|0},0.42)`);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        c2d.fillStyle = g;
-        c2d.fillRect(0, 0, w, h);
-      }
-      c2d.globalCompositeOperation = 'source-over';
-    }
-    loop();
+    gl.useProgram(prog);
+    gl.uniform2f(U.uRes, canvas.width, canvas.height);
+    gl.uniform1f(U.uTime, t);
+    gl.uniform1f(U.uFlow, flow);
+    gl.uniform2f(U.uMouse, ptr.sx, ptr.sy);
+    gl.uniform1f(U.uMousePow, mousePow);
+    gl.uniform2f(U.uPulsePos, pulse.x, pulse.y);
+    gl.uniform1f(U.uPulseTime, pulse.t);
+    gl.uniform1f(U.uPulseAmp, pulse.amp);
+    gl.uniform1f(U.uBass, smoothBass);
+    gl.uniform1f(U.uHigh, smoothHigh);
+    gl.uniform3f(U.uDeep,    curPal.deep[0], curPal.deep[1], curPal.deep[2]);
+    gl.uniform3f(U.uMid,     curPal.mid[0],  curPal.mid[1],  curPal.mid[2]);
+    gl.uniform3f(U.uHighCol, curPal.high[0], curPal.high[1], curPal.high[2]);
+    gl.uniform3f(U.uIrid,    curPal.irid[0], curPal.irid[1], curPal.irid[2]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   window.addEventListener('message', e => {
@@ -490,21 +294,18 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
       if (typeof d.quality === 'number') { quality = d.quality; resize(); }
     } else if (d.type === 'luminous:props' && d.values) {
-      const oldPal = props.palette;
       props = Object.assign(props, d.values);
-      if (oldPal !== props.palette) seed();
     } else if (d.type === 'luminous:pointer') {
       ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
     } else if (d.type === 'luminous:audio') {
       audio = d;
     } else if (d.type === 'luminous:pause') {
-      paused = !!d.paused;
-      lastTs = 0;
+      paused = !!d.paused; lastTs = 0;
     }
   });
 
   reportSchema();
-  requestAnimationFrame(step);
+  requestAnimationFrame(frame);
 })();
 </script>
 </body>
