@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PayloadRoot = Split-Path -Parent $ScriptDir
 $VersionFile = Join-Path $PayloadRoot 'VERSION'
-$AppVersion = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { '3.0' }
+$AppVersion = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { '3.1' }
 $DefaultInstallDir = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'Luminous'
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     $InstallDir = $DefaultInstallDir
@@ -361,7 +361,7 @@ $xaml = @"
             <StackPanel>
                 <TextBlock Text="版本亮点" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,0,0,6"/>
                 <TextBlock TextWrapping="Wrap" Foreground="#DCE3EE" LineHeight="20" FontSize="12.5"
-                           Text="• 全新零拷贝离线架构：支持 4K60 视频壁纸（MP4/MOV/WebM）与多文件 Web 场景包（ZIP）&#x0a;• 动态「场景」面板：实时切换极简时钟、电影调色与暗角聚焦，并自动渲染场景自定义参数&#x0a;• 新增全屏游戏/应用自动 0 占用暂停与开机后台静默自启动，兼容 Windows 10 / Windows 11 26H2 桌面层"/>
+                           Text="• 全新 6 套电影级实时物理与音频互动旗舰壁纸：雨窗24时、游墨锦鲤、声浪星环、GPU流体织梦、2.5D景深花火与暮雪&#x0a;• 双端实时系统音频 FFT + 正在播放灵动音乐胶囊 + 静态照片一键 2.5D 活体画境（视差/雨滴/丁达尔光/景深时钟）&#x0a;• 零拷贝离线引擎支持 4K60 视频与多文件 ZIP 场景包，全屏游戏自动 0 占用暂停，完美兼容 Win10 / Win11 26H2"/>
             </StackPanel>
         </Border>
 

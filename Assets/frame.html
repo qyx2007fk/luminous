@@ -7,15 +7,42 @@
 html,body{width:100%;height:100%;overflow:hidden;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
 #stage{position:fixed;inset:0;width:100%;height:100%;transition:filter .35s ease}
 iframe{margin:0;border:0;width:100%;height:100%;overflow:hidden;background:transparent;display:block}
-#vig{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .35s ease;background:radial-gradient(ellipse at 50% 48%,rgba(0,0,0,0) 46%,rgba(4,7,14,.78) 100%)}
-#clock{position:fixed;left:50%;top:16%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .35s ease,transform .35s ease;user-select:none;color:rgba(255,255,255,.94);text-shadow:0 8px 34px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.28)}
+#vig{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .35s ease;background:radial-gradient(ellipse at 50% 48%,rgba(0,0,0,0) 44%,rgba(4,7,14,.80) 100%)}
+
+#clock{position:fixed;left:50%;top:15%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .38s ease,transform .38s ease;user-select:none;color:rgba(255,255,255,.94);text-shadow:0 10px 36px rgba(0,0,0,.42),0 2px 10px rgba(0,0,0,.28)}
 #clock.show{opacity:1}
-#clock .hm{font-size:clamp(46px,8.2vw,124px);font-weight:200;letter-spacing:.04em;line-height:1;font-variant-numeric:tabular-nums}
-#clock .dt{margin-top:10px;font-size:clamp(12px,1.35vw,19px);font-weight:400;letter-spacing:.18em;color:rgba(242,247,255,.82)}
+#clock .hm{font-size:clamp(48px,8.2vw,126px);font-weight:200;letter-spacing:.04em;line-height:1;font-variant-numeric:tabular-nums;transition:transform .12s ease-out}
+#clock .dt{margin-top:10px;font-size:clamp(12px,1.35vw,19px);font-weight:400;letter-spacing:.20em;color:rgba(242,247,255,.82)}
+#clock.style-2{top:13%}
+#clock.style-2 .hm{font-weight:100;font-size:clamp(54px,9.6vw,148px);letter-spacing:.08em}
+#clock.style-2 .dt{letter-spacing:.30em;text-transform:uppercase;opacity:.76}
+#clock.style-3{top:50%;transform:translate(-50%,-54%)}
+#clock.style-3 .hm{font-weight:700;font-size:clamp(64px,13vw,196px);letter-spacing:-.02em;opacity:.88}
+#clock.style-3 .dt{font-size:clamp(13px,1.5vw,21px);letter-spacing:.26em}
+
+#music{position:fixed;left:50%;bottom:5.8%;transform:translate(-50%,14px);opacity:0;pointer-events:none;user-select:none;display:flex;align-items:center;gap:12px;padding:9px 16px 9px 10px;border-radius:999px;background:rgba(13,18,28,.48);backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%);border:1px solid rgba(255,255,255,.15);box-shadow:0 12px 38px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.12);max-width:min(440px,82vw);transition:opacity .42s ease,transform .42s cubic-bezier(.22,1,.36,1)}
+#music.show{opacity:1;transform:translate(-50%,0)}
+#music .disc{width:34px;height:34px;border-radius:50%;flex:none;position:relative;background:radial-gradient(circle at 35% 35%,var(--accent,#75e8cc),#162233 70%);border:1px solid rgba(255,255,255,.26);box-shadow:0 0 16px rgba(117,232,204,.24);animation:spin 14s linear infinite;animation-play-state:paused}
+#music.playing .disc{animation-play-state:running}
+#music .disc::after{content:'';position:absolute;inset:12px;border-radius:50%;background:rgba(12,16,24,.92);border:1px solid rgba(255,255,255,.22)}
+#music .meta{min-width:0;flex:1}
+#music .title{font-size:13px;font-weight:600;color:rgba(255,255,255,.95);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.01em}
+#music .artist{font-size:11px;color:rgba(218,228,242,.72);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+#music .eq{display:flex;align-items:flex-end;gap:2.5px;height:18px;padding-left:4px;flex:none}
+#music .eq i{display:block;width:2.5px;height:4px;border-radius:2px;background:var(--accent,#75e8cc);opacity:.88;transition:height .08s linear}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 </style>
 <div id="stage"><iframe sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" title="本地壁纸"></iframe></div>
 <div id="vig"></div>
 <div id="clock"><div class="hm" id="hm">00:00</div><div class="dt" id="dt"></div></div>
+<div id="music">
+  <div class="disc" id="disc"></div>
+  <div class="meta">
+    <div class="title" id="m-title"></div>
+    <div class="artist" id="m-artist"></div>
+  </div>
+  <div class="eq" id="eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+</div>
 <script>
 const stage = document.getElementById('stage');
 const frame = document.querySelector('iframe');
@@ -23,9 +50,14 @@ const vig = document.getElementById('vig');
 const clockEl = document.getElementById('clock');
 const hmEl = document.getElementById('hm');
 const dtEl = document.getElementById('dt');
+const musicEl = document.getElementById('music');
+const mTitle = document.getElementById('m-title');
+const mArtist = document.getElementById('m-artist');
+const eqBars = Array.from(document.querySelectorAll('#eq i'));
 
 const DEFAULT_SCHEMA = [
-  { id: '_clock', label: '极简时钟', type: 'toggle', default: '0' },
+  { id: '_clock', label: '桌面时钟', type: 'select', options: ['关闭', '极简', '纤细', '大字'], default: '0' },
+  { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' },
   { id: '_mood', label: '电影调色', type: 'select', options: ['原色', '暖金', '青橙', '冷雾', '暗夜'], default: '0' },
   { id: '_vignette', label: '暗角聚焦', type: 'slider', min: 0, max: 100, default: '0' }
 ];
@@ -40,9 +72,14 @@ const MOOD_FILTERS = [
 const currentConfig = { speed: 1, fps: 60, quality: 1.5 };
 let currentProps = {};
 let currentPaused = false;
+let currentMedia = { title: '', artist: '', album: '', playing: false, accent: '#75e8cc' };
+let customClock = false;
+let customMusic = false;
 let schemaReported = false;
 let schemaTimer = 0;
 let clockTimer = 0;
+let eqIdleTimer = 0;
+let lastAudioTime = 0;
 
 function postNative(payload) {
   try {
@@ -84,16 +121,46 @@ function sanitizeControls(list) {
 
 function updateClock() {
   const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  hmEl.textContent = hh + ':' + mm;
+  hmEl.textContent = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
   const days = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
   dtEl.textContent = (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日  ·  ' + days[now.getDay()];
 }
 
+function updateMusicOverlay() {
+  const raw = currentProps._music;
+  const enabled = raw === undefined ? true : (raw === '1' || raw === 'true');
+  const visible = !customMusic && enabled && !!currentMedia.title && !!currentMedia.playing;
+  musicEl.classList.toggle('show', visible);
+  musicEl.classList.toggle('playing', visible && !currentPaused);
+  if (visible) {
+    mTitle.textContent = currentMedia.title;
+    mArtist.textContent = currentMedia.artist || currentMedia.album || '正在播放';
+    if (currentMedia.accent) {
+      musicEl.style.setProperty('--accent', currentMedia.accent);
+    }
+    if (!eqIdleTimer && !currentPaused) {
+      eqIdleTimer = setInterval(() => {
+        if (performance.now() - lastAudioTime < 450) return;
+        const t = performance.now() * 0.004;
+        for (let i = 0; i < eqBars.length; i++) {
+          const h = 4 + (Math.sin(t + i * 0.9) * 0.5 + 0.5) * 9;
+          eqBars[i].style.height = h.toFixed(1) + 'px';
+        }
+      }, 140);
+    }
+  } else if (eqIdleTimer) {
+    clearInterval(eqIdleTimer);
+    eqIdleTimer = 0;
+  }
+}
+
 function applyOverlayProps() {
-  const showClock = currentProps._clock === '1' || currentProps._clock === 'true';
-  clockEl.classList.toggle('show', showClock);
+  const rawClock = currentProps._clock;
+  let clockStyle = 0;
+  if (rawClock === 'true') clockStyle = 1;
+  else clockStyle = Math.max(0, Math.min(3, parseInt(rawClock || '0', 10) || 0));
+  const showClock = !customClock && clockStyle > 0;
+  clockEl.className = showClock ? ('show style-' + clockStyle) : '';
   if (showClock && !currentPaused) {
     updateClock();
     if (!clockTimer) clockTimer = setInterval(updateClock, 5000);
@@ -101,10 +168,12 @@ function applyOverlayProps() {
     clearInterval(clockTimer);
     clockTimer = 0;
   }
+
   const moodIdx = Math.max(0, Math.min(MOOD_FILTERS.length - 1, parseInt(currentProps._mood || '0', 10) || 0));
   stage.style.filter = MOOD_FILTERS[moodIdx];
   const v = Math.max(0, Math.min(100, parseInt(currentProps._vignette || '0', 10) || 0));
   vig.style.opacity = (v / 100).toFixed(3);
+  updateMusicOverlay();
 }
 
 window.addEventListener('message', e => {
@@ -113,6 +182,9 @@ window.addEventListener('message', e => {
   if (!d || typeof d !== 'object') return;
   if (d.type === 'luminous:schema') {
     schemaReported = true;
+    customClock = !!d.customClock;
+    customMusic = !!d.customMusic;
+    applyOverlayProps();
     if (schemaTimer) { clearTimeout(schemaTimer); schemaTimer = 0; }
     const controls = sanitizeControls(d.controls);
     postNative({ type: 'schema', interactive: !!d.interactive, controls: controls.length ? controls : DEFAULT_SCHEMA });
@@ -123,11 +195,15 @@ frame.addEventListener('load', () => {
   try {
     frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*');
     frame.contentWindow.postMessage({ type: 'luminous:props', values: currentProps }, '*');
+    frame.contentWindow.postMessage({ type: 'luminous:media', ...currentMedia }, '*');
     frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*');
   } catch (_) {}
   if (schemaTimer) clearTimeout(schemaTimer);
   schemaTimer = setTimeout(() => {
     if (!schemaReported) {
+      customClock = false;
+      customMusic = false;
+      applyOverlayProps();
       postNative({ type: 'schema', interactive: false, controls: DEFAULT_SCHEMA });
     }
   }, 180);
@@ -135,6 +211,8 @@ frame.addEventListener('load', () => {
 
 function loadSceneUrl(url) {
   schemaReported = false;
+  customClock = false;
+  customMusic = false;
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.removeAttribute('srcdoc');
   frame.src = url;
@@ -142,6 +220,8 @@ function loadSceneUrl(url) {
 
 function wallpaper(base64) {
   schemaReported = false;
+  customClock = false;
+  customMusic = false;
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.removeAttribute('src');
   const raw = atob(base64);
@@ -172,6 +252,42 @@ function luminousProps(input) {
   applyOverlayProps();
   if (!frame.contentWindow) return;
   try { frame.contentWindow.postMessage({ type: 'luminous:props', values: currentProps }, '*'); } catch (_) {}
+}
+
+function luminousAudio(level, bass, mid, high, beat, active, bands) {
+  if (active && Array.isArray(bands) && bands.length >= 8) {
+    lastAudioTime = performance.now();
+    const step = Math.floor(bands.length / eqBars.length);
+    for (let i = 0; i < eqBars.length; i++) {
+      const v = Math.max(0, Math.min(1, bands[i * step] || 0));
+      eqBars[i].style.height = (3.5 + v * 14.5).toFixed(1) + 'px';
+    }
+  }
+  if (!frame.contentWindow) return;
+  try {
+    frame.contentWindow.postMessage({
+      type: 'luminous:audio',
+      level: level || 0, bass: bass || 0, mid: mid || 0, high: high || 0,
+      beat: beat || 0, active: !!active, bands: Array.isArray(bands) ? bands : []
+    }, '*');
+  } catch (_) {}
+}
+
+function luminousMedia(input) {
+  let obj = input;
+  if (typeof input === 'string') {
+    try { obj = JSON.parse(input); } catch (_) { obj = {}; }
+  }
+  currentMedia = {
+    title: (obj && obj.title) ? String(obj.title) : '',
+    artist: (obj && obj.artist) ? String(obj.artist) : '',
+    album: (obj && obj.album) ? String(obj.album) : '',
+    playing: !!(obj && obj.playing),
+    accent: (obj && obj.accent) ? String(obj.accent) : '#75e8cc'
+  };
+  updateMusicOverlay();
+  if (!frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ type: 'luminous:media', ...currentMedia }, '*'); } catch (_) {}
 }
 
 function luminousPause(paused) {

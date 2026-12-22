@@ -175,7 +175,7 @@ private final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
         let target: URL
         if url.scheme == "luminous-host" {
             let name = url.lastPathComponent
-            guard name == "frame.html" || name == "video.html" else {
+            guard name == "frame.html" || name == "video.html" || name == "photo.html" else {
                 urlSchemeTask.didFailWithError(CocoaError(.fileReadNoPermission))
                 return
             }
@@ -269,11 +269,12 @@ private final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
-// Offline zero-copy WKWebView container supporting single HTML, multi-file web packages, and WebM video.
+// Offline zero-copy WKWebView container supporting single HTML, multi-file web packages, WebM video, and 2.5D vivified photos.
 final class LocalPage: NSView, WKNavigationDelegate {
+    enum Mode { case scene, video, photo }
     private var browser: WKWebView?
     private let file: String
-    private let videoMode: Bool
+    private let mode: Mode
     private let still = NSView()
     private var paused = false
     private var ready = false
@@ -281,12 +282,13 @@ final class LocalPage: NSView, WKNavigationDelegate {
     private var fps: Int = 60
     private var quality: Double = 1.5
     private var props = [String: String]()
+    private var lastMedia = MediaTelemetry.empty
     private var generation = 0
     var onSchema: ((SceneSchema) -> Void)?
 
-    init(frame: CGRect, file: String, videoMode: Bool = false) {
+    init(frame: CGRect, file: String, mode: Mode = .scene) {
         self.file = file
-        self.videoMode = videoMode
+        self.mode = mode
         super.init(frame: frame)
         wantsLayer = true
         still.frame = bounds
@@ -297,6 +299,10 @@ final class LocalPage: NSView, WKNavigationDelegate {
         if originals.contains(where: { $0.file == file }) {
             let thumb = "t" + (file as NSString).deletingPathExtension + ".jpg"
             if let cg = loadImage(assets.appendingPathComponent(thumb), 1280) {
+                still.layer?.contents = cg
+            }
+        } else if mode == .photo {
+            if let cg = loadImage(library.appendingPathComponent(file), 1280) {
                 still.layer?.contents = cg
             }
         }
@@ -340,6 +346,17 @@ final class LocalPage: NSView, WKNavigationDelegate {
         guard ready, !paused, let web = browser else { return }
         let js = String(format: "luminousPointer(%.4f,%.4f,%d,%d)", x, y, active ? 1 : 0, down ? 1 : 0)
         web.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func sendAudio(_ frame: AudioTelemetry) {
+        guard ready, !paused, let web = browser else { return }
+        web.evaluateJavaScript(frame.jsCallString(), completionHandler: nil)
+    }
+
+    func sendMedia(_ info: MediaTelemetry) {
+        lastMedia = info
+        guard ready, let web = browser else { return }
+        web.evaluateJavaScript("luminousMedia(\(info.jsonString()))", completionHandler: nil)
     }
 
     func setSpeed(_ rate: Double) {
@@ -402,7 +419,12 @@ final class LocalPage: NSView, WKNavigationDelegate {
             self.browser = web
             self.addSubview(web)
 
-            let hostPage = self.videoMode ? "luminous-host://app/video.html" : "luminous-host://app/frame.html"
+            let hostPage: String
+            switch self.mode {
+            case .video: hostPage = "luminous-host://app/video.html"
+            case .photo: hostPage = "luminous-host://app/photo.html"
+            case .scene: hostPage = "luminous-host://app/frame.html"
+            }
             if let hostURL = URL(string: hostPage) {
                 web.load(URLRequest(url: hostURL))
             }
@@ -423,12 +445,20 @@ final class LocalPage: NSView, WKNavigationDelegate {
         guard webView == browser, let loc = resolveSceneLocation() else { return }
         let encoded = loc.entryRel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? loc.entryRel
         let sceneURL = "luminous-scene://scene/\(encoded)"
-        let call = videoMode ? "loadVideoUrl('\(sceneURL)')" : "loadSceneUrl('\(sceneURL)')"
+        let call: String
+        switch mode {
+        case .video: call = "loadVideoUrl('\(sceneURL)')"
+        case .photo: call = "loadPhotoUrl('\(sceneURL)')"
+        case .scene: call = "loadSceneUrl('\(sceneURL)')"
+        }
         webView.evaluateJavaScript(call) { [weak self, weak webView] _, _ in
             guard let self, let webView, self.browser == webView else { return }
             self.ready = true
             self.pushConfig()
             self.pushProps()
+            if !self.lastMedia.title.isEmpty {
+                webView.evaluateJavaScript("luminousMedia(\(self.lastMedia.jsonString()))", completionHandler: nil)
+            }
             self.applyPauseToWeb()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak webView] in
                 guard let self, let webView, self.browser == webView else { return }

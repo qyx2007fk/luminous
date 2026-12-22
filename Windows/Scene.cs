@@ -24,6 +24,7 @@ namespace Luminous
         public int Trail, Depth, Lamp;
         public int TrailSize = 50, Length = 50, Glow = 60, Radius = 55;
         public List<SceneProp> Props = new List<SceneProp>();
+        public bool Vivify;
         public bool Video
         {
             get
@@ -35,7 +36,9 @@ namespace Luminous
         }
         public bool Package { get { return FileName != null && FileName.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase); } }
         public bool Web { get { return FileName != null && FileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase); } }
-        public bool Dynamic { get { return Web || Video; } }
+        public bool StaticPhoto { get { return !Video && !Web; } }
+        public bool VivifiedPhoto { get { return StaticPhoto && Vivify; } }
+        public bool Dynamic { get { return Web || Video || VivifiedPhoto; } }
 
         public List<PointLight> Points = new List<PointLight>();
 
@@ -109,7 +112,7 @@ namespace Luminous
                 }
                 return Images.Resource("icon.png", 420);
             }
-            if (Dynamic && File.Exists(Path.Combine(Store.Folder, FileName))) return Images.Resource("icon.png", 420);
+            if (Dynamic && !StaticPhoto && File.Exists(Path.Combine(Store.Folder, FileName))) return Images.Resource("icon.png", 420);
             using (var file = File.OpenRead(Path.Combine(Store.Folder, FileName)))
                 return Images.Decode(file, size);
         }
@@ -458,9 +461,20 @@ namespace Luminous
             if (page != null) page.SetProps(props);
         }
 
+        public void SendAudio(AudioTelemetry frame)
+        {
+            if (page != null) page.SendAudio(frame);
+        }
+
+        public void SendMedia(MediaTelemetry info)
+        {
+            lastMedia = info ?? MediaTelemetry.Empty;
+            if (page != null) page.SendMedia(lastMedia);
+        }
+
         public void Render(Scene scene, BitmapSource image)
         {
-            bool changed = this.scene == null || this.scene.FileName != scene.FileName;
+            bool changed = this.scene == null || this.scene.FileName != scene.FileName || this.scene.Vivify != scene.Vivify;
             bool relight = changed || image != null || !SameLights(scene);
             Configure(scene);
             if (image != null) photo.Source = scene.Dynamic ? null : image;

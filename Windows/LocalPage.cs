@@ -21,7 +21,7 @@ namespace Luminous
         static string builtinRuntimeDir;
 
         readonly string file;
-        readonly bool videoMode;
+        readonly int pageMode; // 0 = scene, 1 = video, 2 = photo
         readonly Image still = new Image { Stretch = Stretch.UniformToFill };
         WebView2CompositionControl browser;
         bool paused, disposed, ready;
@@ -29,17 +29,26 @@ namespace Luminous
         int fps = 60;
         double quality = 1.5;
         string propsJson = "{}";
+        MediaTelemetry lastMedia = MediaTelemetry.Empty;
         int generation;
         public Action<SceneSchema> OnSchema;
 
-        public LocalPage(string name, bool video)
+        public LocalPage(string name, int mode)
         {
             file = name;
-            videoMode = video;
+            pageMode = mode;
             IsHitTestVisible = false;
             if (Images.Builtins.Exists(item => item.FileName == file))
             {
                 try { still.Source = Images.Resource("t" + Path.GetFileNameWithoutExtension(file) + ".jpg", 1280); }
+                catch (Exception) { }
+            }
+            else if (pageMode == 2 && Store.IsLocal(file))
+            {
+                try
+                {
+                    using (var f = File.OpenRead(Path.Combine(Store.Folder, file))) still.Source = Images.Decode(f, 1280);
+                }
                 catch (Exception) { }
             }
             Children.Add(still);
@@ -62,6 +71,7 @@ namespace Luminous
 
                 ExtractResource("frame.html", Path.Combine(hostRuntimeDir, "frame.html"));
                 ExtractResource("video.html", Path.Combine(hostRuntimeDir, "video.html"));
+                ExtractResource("photo.html", Path.Combine(hostRuntimeDir, "photo.html"));
                 foreach (var item in Images.Builtins)
                 {
                     if (item.Web)
@@ -138,6 +148,21 @@ namespace Luminous
             string js = string.Format(ci, "luminousPointer({0:0.####},{1:0.####},{2},{3})",
                 nx, ny, active ? 1 : 0, down ? 1 : 0);
             try { var _ = web.CoreWebView2.ExecuteScriptAsync(js); } catch (Exception) { }
+        }
+
+        public void SendAudio(AudioTelemetry frame)
+        {
+            var web = browser;
+            if (!ready || paused || disposed || web == null || web.CoreWebView2 == null || frame == null) return;
+            try { var _ = web.CoreWebView2.ExecuteScriptAsync(frame.ToJsCall()); } catch (Exception) { }
+        }
+
+        public void SendMedia(MediaTelemetry info)
+        {
+            lastMedia = info ?? MediaTelemetry.Empty;
+            var web = browser;
+            if (!ready || disposed || web == null || web.CoreWebView2 == null) return;
+            try { var _ = web.CoreWebView2.ExecuteScriptAsync("luminousMedia(" + lastMedia.ToJson() + ")"); } catch (Exception) { }
         }
 
         public void SetSpeed(double rate)
@@ -232,7 +257,9 @@ namespace Luminous
                     catch (Exception) { }
                 };
 
-                string hostUrl = videoMode ? "https://luminous.host/video.html" : "https://luminous.host/frame.html";
+                string hostUrl = pageMode == 1 ? "https://luminous.host/video.html"
+                    : pageMode == 2 ? "https://luminous.host/photo.html"
+                    : "https://luminous.host/frame.html";
                 bool first = true;
                 core.NavigationStarting += (o, e) => {
                     e.Cancel = !first || !string.Equals(e.Uri, hostUrl, StringComparison.OrdinalIgnoreCase);
@@ -265,12 +292,16 @@ namespace Luminous
                     try
                     {
                         string sceneUrl = "https://luminous.scene/" + Uri.EscapeDataString(entryRel).Replace("%2F", "/");
-                        string call = videoMode ? ("loadVideoUrl('" + sceneUrl + "')") : ("loadSceneUrl('" + sceneUrl + "')");
+                        string call = pageMode == 1 ? ("loadVideoUrl('" + sceneUrl + "')")
+                            : pageMode == 2 ? ("loadPhotoUrl('" + sceneUrl + "')")
+                            : ("loadSceneUrl('" + sceneUrl + "')");
                         await core.ExecuteScriptAsync(call);
                         if (web != browser) return;
                         ready = true;
                         PushConfig();
                         PushProps();
+                        if (lastMedia != null && !string.IsNullOrEmpty(lastMedia.Title))
+                            try { var _ = core.ExecuteScriptAsync("luminousMedia(" + lastMedia.ToJson() + ")"); } catch (Exception) { }
                         ApplyPauseToWeb();
                         await Task.Delay(140);
                         if (web != browser || disposed) return;

@@ -57,6 +57,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var locked = false
     var fullscreenBusy = false
     var fullscreenMonitor: FullscreenMonitor?
+    var audioEngine: AudioEngine?
+    var mediaEngine: MediaEngine?
+    var lastMedia = MediaTelemetry.empty
     var activeImage: CGImage?
     let editor = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 990, height: 658),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -239,6 +242,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.fullscreenBusy = active
             self.refresh()
         }
+        audioEngine = AudioEngine { [weak self] frame in
+            guard let self else { return }
+            self.preview.sendAudio(frame)
+            self.desktops.forEach { $0.canvas.sendAudio(frame) }
+        }
+        mediaEngine = MediaEngine { [weak self] info in
+            guard let self else { return }
+            self.lastMedia = info
+            self.preview.sendMedia(info)
+            self.desktops.forEach { $0.canvas.sendMedia(info) }
+        }
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(screenParametersChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -330,7 +344,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let badgeText: String
             if scene.isVideo { badgeText = "视频" }
             else if scene.isPackage { badgeText = "场景包" }
-            else if scene.isWeb { badgeText = i < originals.count ? "动态" : "HTML" }
+            else if scene.isVivifiedPhoto { badgeText = "活体" }
+            else if scene.isWeb { badgeText = i < originals.count ? "旗舰" : "HTML" }
             else { badgeText = effects[scene.effect] }
             let badge = card.label(badgeText,
                                    NSRect(x: 118, y: 115, width: 50, height: 19), 12,
@@ -387,13 +402,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let w = max(300, schemaScroll.frame.width)
 
         if currentSchema.controls.isEmpty {
-            schemaHost.frame = NSRect(x: 0, y: 0, width: w, height: max(schemaScroll.frame.height, 120))
-            let box = Surface(frame: NSRect(x: 0, y: 6, width: w, height: 92))
+            schemaHost.frame = NSRect(x: 0, y: 0, width: w, height: max(schemaScroll.frame.height, 136))
+            let box = Surface(frame: NSRect(x: 0, y: 4, width: w, height: 124))
             box.style(ink, radius: 10)
             schemaHost.addSubview(box)
-            box.label("静态壁纸模式", NSRect(x: 16, y: 14, width: w - 32, height: 20), 13, mint, .semibold)
-            let note = NSTextField(wrappingLabelWithString: "可在右侧「动效 / 鼠标 / 光照」为图片叠加粒子与点光源；或导入 4K 视频（MP4/MOV/WebM）与互动 HTML/ZIP 场景包获得专属参数控制。")
-            note.frame = NSRect(x: 16, y: 40, width: w - 32, height: 42)
+            box.label("静态照片 → 一键 2.5D 活体画境", NSRect(x: 16, y: 12, width: w - 32, height: 20), 13, mint, .semibold)
+            let note = NSTextField(wrappingLabelWithString: "一键为任意静态照片注入 2.5D 立体深度视差、玻璃雨滴、丁达尔体积光、景深时钟与音乐胶囊。")
+            note.frame = NSRect(x: 16, y: 36, width: w - 32, height: 34)
             note.font = .systemFont(ofSize: 12)
             note.textColor = muted
             note.isEditable = false
@@ -401,6 +416,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             note.drawsBackground = false
             note.isBordered = false
             box.addSubview(note)
+            if draft.isStaticPhoto {
+                let vivBtn = Pill(title: "✨ 一键开启 2.5D 活体画境", target: self, action: #selector(enableVivify))
+                vivBtn.isBordered = false
+                vivBtn.frame = NSRect(x: 16, y: 78, width: 210, height: 32)
+                vivBtn.update(true)
+                box.addSubview(vivBtn)
+            }
             return
         }
 
@@ -462,7 +484,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 break
             }
         }
+        if draft.isVivifiedPhoto {
+            let backBtn = Pill(title: "切回静态图片模式", target: self, action: #selector(disableVivify))
+            backBtn.isBordered = false
+            backBtn.frame = NSRect(x: 0, y: y + 4, width: 150, height: 28)
+            backBtn.update(false)
+            schemaHost.addSubview(backBtn)
+            y += 38
+        }
         schemaHost.frame = NSRect(x: 0, y: 0, width: w, height: max(schemaScroll.frame.height, y + 6))
+    }
+
+    @objc func enableVivify() {
+        draft.vivify = true
+        tab = 0
+        display(nil)
+    }
+
+    @objc func disableVivify() {
+        draft.vivify = false
+        currentSchema = SceneSchema(interactive: false, controls: [])
+        display(draft.picture(size: 2560))
     }
 
     private func setDraftProp(_ key: String, _ value: String) {
@@ -703,6 +745,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let cfg = data.config
             desktops = screens.map { screen in
                 let win = Desktop(screen: screen, scene: scene, image: image, preferences: cfg)
+                win.canvas.sendMedia(lastMedia)
                 if !previous.isEmpty {
                     win.alphaValue = 0
                     NSAnimationContext.runAnimationGroup { ctx in
@@ -761,6 +804,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let rate = suspended || data.paused ? 0 : Float(scene.speed) / 100
             desktops.forEach { $0.canvas.setSpeed(rate) }
         } else { status.stringValue = "当前使用系统壁纸" }
+
+        let desktopRunning = active && !(suspended || data.paused) && (data.active?.isDynamic == true)
+        let previewRunning = !previewPaused && draft.isDynamic
+        let wantTelemetry = cfg.audioReactive && (desktopRunning || previewRunning)
+        audioEngine?.setActive(wantTelemetry)
+        mediaEngine?.setActive(wantTelemetry)
     }
 
     @objc func showEditor() {

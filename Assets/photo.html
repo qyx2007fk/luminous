@@ -1,0 +1,299 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src luminous-scene: https://luminous.scene data: blob:; object-src 'none'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#070a10;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
+#stage{position:fixed;inset:0;width:100%;height:100%;transition:filter .35s ease}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#vig{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .35s ease;background:radial-gradient(ellipse at 50% 48%,rgba(0,0,0,0) 44%,rgba(4,7,14,.80) 100%)}
+#music{position:fixed;left:50%;bottom:5.8%;transform:translate(-50%,14px);opacity:0;pointer-events:none;user-select:none;display:flex;align-items:center;gap:12px;padding:9px 16px 9px 10px;border-radius:999px;background:rgba(13,18,28,.48);backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%);border:1px solid rgba(255,255,255,.15);box-shadow:0 12px 38px rgba(0,0,0,.38);max-width:min(440px,82vw);transition:opacity .42s ease,transform .42s cubic-bezier(.22,1,.36,1)}
+#music.show{opacity:1;transform:translate(-50%,0)}
+#music .disc{width:34px;height:34px;border-radius:50%;flex:none;position:relative;background:radial-gradient(circle at 35% 35%,#75e8cc,#162233 70%);border:1px solid rgba(255,255,255,.26);animation:spin 14s linear infinite;animation-play-state:paused}
+#music.playing .disc{animation-play-state:running}
+#music .disc::after{content:'';position:absolute;inset:12px;border-radius:50%;background:rgba(12,16,24,.92);border:1px solid rgba(255,255,255,.22)}
+#music .meta{min-width:0;flex:1}
+#music .title{font-size:13px;font-weight:600;color:rgba(255,255,255,.95);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#music .artist{font-size:11px;color:rgba(218,228,242,.72);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+#music .eq{display:flex;align-items:flex-end;gap:2.5px;height:18px;padding-left:4px;flex:none}
+#music .eq i{display:block;width:2.5px;height:4px;border-radius:2px;background:#75e8cc;opacity:.88;transition:height .08s linear}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+</style>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="vig"></div>
+<div id="music">
+  <div class="disc"></div>
+  <div class="meta">
+    <div class="title" id="m-title"></div>
+    <div class="artist" id="m-artist"></div>
+  </div>
+  <div class="eq" id="eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+</div>
+<script>
+const stage = document.getElementById('stage');
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: false });
+const vig = document.getElementById('vig');
+const musicEl = document.getElementById('music');
+const mTitle = document.getElementById('m-title');
+const mArtist = document.getElementById('m-artist');
+const eqBars = Array.from(document.querySelectorAll('#eq i'));
+
+const PHOTO_SCHEMA = [
+  { id: 'depth', label: '2.5D视差', type: 'slider', min: 0, max: 100, default: '55' },
+  { id: 'rain', label: '玻璃雨滴', type: 'slider', min: 0, max: 100, default: '0' },
+  { id: 'atmo', label: '氛围光效', type: 'select', options: ['关闭', '丁达尔光', '浮光萤火', '细雪'], default: '1' },
+  { id: '_clock', label: '景深时钟', type: 'select', options: ['关闭', '极简', '大字'], default: '1' },
+  { id: '_mood', label: '电影调色', type: 'select', options: ['原色', '暖金', '青橙', '冷雾', '暗夜'], default: '0' },
+  { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
+];
+const MOOD_FILTERS = [
+  'none',
+  'sepia(.16) saturate(1.16) contrast(1.04) brightness(1.02)',
+  'contrast(1.10) saturate(1.14) hue-rotate(-8deg)',
+  'saturate(.82) contrast(1.03) hue-rotate(14deg) brightness(.98)',
+  'brightness(.84) contrast(1.14) saturate(.92)'
+];
+
+let currentProps = { depth: '55', rain: '0', atmo: '1', _clock: '1', _mood: '0', _music: '1' };
+let currentPaused = false;
+let speed = 1, maxFps = 60, quality = 1.5;
+let ptr = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5, active: false };
+let audio = { bass: 0, active: false, bands: [] };
+let currentMedia = { title: '', artist: '', playing: false };
+let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
+
+const img = new Image();
+let imgReady = false;
+const fgCanvas = document.createElement('canvas');
+let fgReady = false;
+
+const particles = Array.from({ length: 84 }, () => ({
+  x: Math.random(), y: Math.random(),
+  r: 1.0 + Math.random() * 2.8,
+  vy: 0.02 + Math.random() * 0.06,
+  ph: Math.random() * Math.PI * 2
+}));
+const drops = Array.from({ length: 48 }, () => ({
+  x: Math.random(), y: Math.random(),
+  r: 2.2 + Math.random() * 4.5,
+  vy: 0.04 + Math.random() * 0.14,
+  wob: Math.random() * Math.PI * 2
+}));
+
+function postNative(payload) {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.luminous)
+      window.webkit.messageHandlers.luminous.postMessage(payload);
+  } catch (_) {}
+  try {
+    if (window.chrome && window.chrome.webview)
+      window.chrome.webview.postMessage(JSON.stringify(payload));
+  } catch (_) {}
+}
+
+function resize() {
+  dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
+  W = Math.max(1, Math.floor(innerWidth * dpr));
+  H = Math.max(1, Math.floor(innerHeight * dpr));
+  canvas.width = W; canvas.height = H;
+}
+addEventListener('resize', resize);
+resize();
+
+function updateOverlay() {
+  const moodIdx = Math.max(0, Math.min(MOOD_FILTERS.length - 1, parseInt(currentProps._mood || '0', 10) || 0));
+  stage.style.filter = MOOD_FILTERS[moodIdx];
+  const v = Math.max(0, Math.min(100, parseInt(currentProps._vignette || '0', 10) || 0));
+  vig.style.opacity = (v / 100).toFixed(3);
+  const showMusic = (currentProps._music ?? '1') !== '0' && currentMedia.playing && !!currentMedia.title;
+  musicEl.classList.toggle('show', showMusic);
+  musicEl.classList.toggle('playing', showMusic && !currentPaused);
+  if (showMusic) {
+    mTitle.textContent = currentMedia.title;
+    mArtist.textContent = currentMedia.artist || '正在播放';
+  }
+}
+
+function drawLayered(src, ox, oy, scale) {
+  const sw = W * scale, sh = H * scale;
+  const sAsp = sw / Math.max(1, sh);
+  const iAsp = (src.naturalWidth || src.width) / Math.max(1, (src.naturalHeight || src.height));
+  let dw = sw, dh = sh;
+  if (sAsp > iAsp) dh = sw / iAsp; else dw = sh * iAsp;
+  ctx.drawImage(src, (W - dw) * 0.5 + ox, (H - dh) * 0.5 + oy, dw, dh);
+}
+
+function drawDepthClock(ox, oy) {
+  const mode = parseInt(currentProps._clock || '1', 10) || 0;
+  if (mode <= 0) return;
+  const now = new Date();
+  const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const wk = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  const dtStr = (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日  ·  ' + wk[now.getDay()];
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const cx = W * 0.5 + ox * 0.35;
+  const cy = H * (mode === 2 ? 0.30 : 0.22) + oy * 0.35;
+  const fSize = Math.min(W, H) * (mode === 2 ? 0.21 : 0.14);
+  ctx.font = (mode === 2 ? '700 ' : '200 ') + fSize.toFixed(0) + 'px -apple-system,BlinkMacSystemFont,"SF Pro Display","Microsoft YaHei UI",sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.shadowColor = 'rgba(0,0,0,0.48)';
+  ctx.shadowBlur = 26 * dpr;
+  ctx.fillText(hm, cx, cy);
+  ctx.font = '400 ' + (fSize * 0.14).toFixed(0) + 'px -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI",sans-serif';
+  ctx.fillStyle = 'rgba(235,242,252,0.82)';
+  ctx.fillText(dtStr, cx, cy + fSize * 0.62);
+  ctx.restore();
+}
+
+function frame(ts) {
+  requestAnimationFrame(frame);
+  if (currentPaused || !imgReady) return;
+  if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
+  const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+  lastTs = ts;
+  t += dt * speed;
+
+  const depthAmt = (parseFloat(currentProps.depth || '55') || 55) / 100;
+  const rainAmt = (parseFloat(currentProps.rain || '0') || 0) / 100;
+  const atmo = parseInt(currentProps.atmo || '1', 10) || 0;
+
+  const tx = ptr.active ? ptr.x : 0.5 + Math.sin(t * 0.24) * 0.08;
+  const ty = ptr.active ? ptr.y : 0.5 + Math.cos(t * 0.19) * 0.05;
+  ptr.sx += (tx - ptr.sx) * Math.min(1, dt * 4);
+  ptr.sy += (ty - ptr.sy) * Math.min(1, dt * 4);
+
+  const bgOx = (0.5 - ptr.sx) * W * 0.024 * depthAmt;
+  const bgOy = (0.5 - ptr.sy) * H * 0.022 * depthAmt;
+  const fgOx = (0.5 - ptr.sx) * W * 0.050 * depthAmt;
+  const fgOy = (0.5 - ptr.sy) * H * 0.044 * depthAmt;
+
+  drawLayered(img, bgOx, bgOy, 1.0 + 0.065 * depthAmt);
+  drawDepthClock(bgOx, bgOy);
+  if (fgReady) drawLayered(fgCanvas, fgOx, fgOy, 1.0 + 0.085 * depthAmt);
+
+  // Volumetric sunbeams / fireflies / snow
+  if (atmo === 1) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) {
+      const x = W * (0.22 + i * 0.28 + Math.sin(t * 0.18 + i) * 0.06);
+      const g = ctx.createLinearGradient(x, 0, x + W * 0.18, H * 0.9);
+      const a = 0.055 + 0.03 * Math.sin(t * 0.45 + i * 1.7) + (audio.active ? audio.bass * 0.04 : 0);
+      g.addColorStop(0, 'rgba(255,244,218,' + a.toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,230,180,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x - W * 0.08, 0); ctx.lineTo(x + W * 0.09, 0);
+      ctx.lineTo(x + W * 0.30, H); ctx.lineTo(x + W * 0.04, H);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (atmo === 2 || atmo === 3) {
+    ctx.globalCompositeOperation = atmo === 2 ? 'lighter' : 'source-over';
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.y += (atmo === 3 ? p.vy : -p.vy * 0.35) * dt * speed;
+      p.x += Math.sin(t * 0.9 + p.ph) * 0.015 * dt * speed;
+      if (p.y > 1.04) p.y = -0.04;
+      if (p.y < -0.04) p.y = 1.04;
+      const pulse = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 2.0 + p.ph));
+      const px = p.x * W, py = p.y * H;
+      if (atmo === 2) {
+        const g = ctx.createRadialGradient(px, py, 0, px, py, p.r * 4 * dpr);
+        g.addColorStop(0, 'rgba(255,232,168,' + (pulse * 0.78).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(255,190,100,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(px, py, p.r * 4 * dpr, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(244,250,255,' + (0.35 + pulse * 0.45).toFixed(3) + ')';
+        ctx.beginPath(); ctx.arc(px, py, p.r * dpr, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Real-time sliding glass raindrops overlay
+  if (rainAmt > 0.02) {
+    const activeDrops = Math.floor(drops.length * rainAmt);
+    for (let i = 0; i < activeDrops; i++) {
+      const dr = drops[i];
+      dr.y += dr.vy * dt * speed * (0.6 + rainAmt * 0.9);
+      dr.x += Math.sin(t * 2.5 + dr.wob + dr.y * 12) * 0.004 * dt * speed;
+      if (dr.y > 1.05) { dr.y = -0.05; dr.x = Math.random(); }
+      const x = dr.x * W, y = dr.y * H, r = dr.r * dpr;
+      // Subtle glossy raindrop bead + tail streak
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = r * 0.45;
+      ctx.beginPath(); ctx.moveTo(x, y - r * 7); ctx.lineTo(x, y); ctx.stroke();
+      const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.58)');
+      g.addColorStop(0.55, 'rgba(180,210,245,0.16)');
+      g.addColorStop(1, 'rgba(10,18,32,0.28)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(x, y, r * 0.82, r * 1.18, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+function loadPhotoUrl(url) {
+  imgReady = false; fgReady = false;
+  img.onload = () => {
+    imgReady = true;
+    const fw = 720, fh = Math.round(720 * (img.naturalHeight / Math.max(1, img.naturalWidth)));
+    fgCanvas.width = fw; fgCanvas.height = fh;
+    const fctx = fgCanvas.getContext('2d');
+    fctx.drawImage(img, 0, 0, fw, fh);
+    try {
+      const id = fctx.getImageData(0, 0, fw, fh);
+      const d = id.data;
+      // Estimate natural foreground mask (lower half + darker silhouettes below top 20%)
+      for (let y = 0; y < fh; y++) {
+        const yn = y / fh;
+        for (let x = 0; x < fw; x++) {
+          const i = (y * fw + x) * 4;
+          const lum = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+          const keep = (yn > 0.22 && lum < 0.24) || (yn > 0.58);
+          d[i + 3] = keep ? 255 : 0;
+        }
+      }
+      fctx.putImageData(id, 0, 0);
+      fgReady = true;
+    } catch (_) { fgReady = false; }
+  };
+  img.src = url;
+  postNative({ type: 'schema', interactive: true, controls: PHOTO_SCHEMA });
+}
+
+function luminousConfig(s, f, q) {
+  if (typeof s === 'number') speed = s;
+  if (typeof f === 'number') maxFps = Math.max(24, f);
+  if (typeof q === 'number') { quality = q; resize(); }
+}
+function luminousProps(input) {
+  let obj = input;
+  if (typeof input === 'string') { try { obj = JSON.parse(input); } catch (_) { obj = {}; } }
+  currentProps = Object.assign({ depth: '55', rain: '0', atmo: '1', _clock: '1', _mood: '0', _music: '1' }, obj || {});
+  updateOverlay();
+}
+function luminousPointer(x, y, active) { ptr.x = x; ptr.y = y; ptr.active = !!active; }
+function luminousAudio(level, bass, mid, high, beat, active, bands) {
+  audio = { level, bass, mid, high, beat, active, bands };
+  if (active && Array.isArray(bands) && bands.length >= 8) {
+    const step = Math.floor(bands.length / eqBars.length);
+    for (let i = 0; i < eqBars.length; i++)
+      eqBars[i].style.height = (3.5 + Math.max(0, Math.min(1, bands[i * step] || 0)) * 14.5).toFixed(1) + 'px';
+  }
+}
+function luminousMedia(input) {
+  let obj = input;
+  if (typeof input === 'string') { try { obj = JSON.parse(input); } catch (_) { obj = {}; } }
+  currentMedia = { title: (obj && obj.title) || '', artist: (obj && obj.artist) || '', playing: !!(obj && obj.playing) };
+  updateOverlay();
+}
+function luminousPause(p) { currentPaused = !!p; lastTs = 0; updateOverlay(); }
+
+requestAnimationFrame(frame);
+</script>

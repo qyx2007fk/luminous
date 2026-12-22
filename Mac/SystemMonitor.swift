@@ -21,7 +21,8 @@ struct SceneSchema: Equatable {
     var controls: [SchemaControl] = []
 
     static let universalDefault = SceneSchema(interactive: false, controls: [
-        SchemaControl(id: "_clock", label: "极简时钟", type: "toggle", defaultValue: "0", min: nil, max: nil, options: nil),
+        SchemaControl(id: "_clock", label: "桌面时钟", type: "select", defaultValue: "0", min: nil, max: nil, options: ["关闭", "极简", "纤细", "大字"]),
+        SchemaControl(id: "_music", label: "音乐胶囊", type: "toggle", defaultValue: "1", min: nil, max: nil, options: nil),
         SchemaControl(id: "_mood", label: "电影调色", type: "select", defaultValue: "0", min: nil, max: nil, options: ["原色", "暖金", "青橙", "冷雾", "暗夜"]),
         SchemaControl(id: "_vignette", label: "暗角聚焦", type: "slider", defaultValue: "0", min: 0, max: 100, options: nil)
     ])

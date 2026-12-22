@@ -42,6 +42,9 @@ namespace Luminous
         readonly int taskbarCreated = Desktop.RegisterWindowMessage("TaskbarCreated");
         readonly bool backgroundLaunch;
         FullscreenMonitor fullscreenMonitor;
+        AudioEngine audioEngine;
+        MediaEngine mediaEngine;
+        MediaTelemetry lastMedia = MediaTelemetry.Empty;
         SceneSchema currentSchema = SceneSchema.UniversalDefault();
         IntPtr power;
         Store store;
@@ -131,6 +134,15 @@ namespace Luminous
                 fullscreenBusy = busy;
                 Refresh();
             });
+            audioEngine = new AudioEngine(Dispatcher, frame => {
+                preview.SendAudio(frame);
+                desktop.SendAudio(frame);
+            });
+            mediaEngine = new MediaEngine(info => {
+                lastMedia = info ?? MediaTelemetry.Empty;
+                preview.SendMedia(lastMedia);
+                desktop.SendMedia(lastMedia);
+            });
             SourceInitialized += (o, e) => Listen();
             Loaded += (o, e) => {
                 if (active != null && store.Settings.RestoreOnLaunch) Run(() => Mount(active));
@@ -195,7 +207,7 @@ namespace Luminous
                 caption.Children.Add(new TextBlock { Text = item.Name, FontSize = 13,
                     Margin = new Thickness(0, 0, 42, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 bool isBuiltin = builtins.Contains(item);
-                string badge = item.Video ? "视频" : item.Package ? "场景包" : item.Web ? (isBuiltin ? "动态" : "HTML") : Effects[item.Effect];
+                string badge = item.Video ? "视频" : item.Package ? "场景包" : item.VivifiedPhoto ? "活体" : item.Web ? (isBuiltin ? "旗舰" : "HTML") : Effects[item.Effect];
                 caption.Children.Add(new TextBlock { Text = badge, FontSize = 12,
                     Foreground = item.Dynamic ? Mint : Brushes.LightSteelBlue, HorizontalAlignment = HorizontalAlignment.Right });
                 body.Children.Add(caption);
@@ -243,19 +255,40 @@ namespace Luminous
                 };
                 var info = new StackPanel();
                 info.Children.Add(new TextBlock {
-                    Text = "静态图片壁纸",
+                    Text = "静态照片 → 一键 2.5D 活体画境",
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Mint
                 });
                 info.Children.Add(new TextBlock {
-                    Text = "请切换到「动效」「鼠标」「光照」标签调整粒子、轨迹与光源效果；导入视频或 Web 动态场景后，可在此处实时调节时钟、电影调色及场景专属参数。",
+                    Text = "一键为任意静态照片注入 2.5D 立体深度视差、玻璃雨滴、丁达尔体积光、景深时钟与音乐胶囊。",
                     FontSize = 12,
                     Foreground = Muted,
                     TextWrapping = TextWrapping.Wrap,
                     LineHeight = 18,
                     Margin = new Thickness(0, 6, 0, 0)
                 });
+                if (draft != null && draft.StaticPhoto)
+                {
+                    var vivBtn = new Button {
+                        Content = "✨ 一键开启 2.5D 活体画境",
+                        Width = 210,
+                        Height = 32,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Margin = new Thickness(0, 10, 0, 0),
+                        Background = Mint,
+                        Foreground = Brushes.Black,
+                        FontSize = 12.5
+                    };
+                    vivBtn.Click += (o, e) => {
+                        draft.Vivify = true;
+                        tab = 0;
+                        preview.Render(draft, null);
+                        Tools();
+                        Refresh();
+                    };
+                    info.Children.Add(vivBtn);
+                }
                 card.Child = info;
                 panel.Children.Add(card);
                 return;
@@ -384,6 +417,27 @@ namespace Luminous
                     row.Children.Add(valueText);
                     panel.Children.Add(row);
                 }
+            }
+            if (draft != null && draft.VivifiedPhoto)
+            {
+                var backBtn = new Button {
+                    Content = "切回静态图片模式",
+                    Width = 148,
+                    Height = 28,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 6, 0, 4),
+                    Background = Gray,
+                    Foreground = Brushes.White,
+                    FontSize = 12
+                };
+                backBtn.Click += (o, e) => {
+                    draft.Vivify = false;
+                    currentSchema = new SceneSchema();
+                    preview.Render(draft, draft.Picture(2560));
+                    Tools();
+                    Refresh();
+                };
+                panel.Children.Add(backBtn);
             }
         }
 
@@ -562,6 +616,7 @@ namespace Luminous
             var oldDesktop = desktop;
             var next = new Desktop();
             next.Mount(scene, scene.Picture(3840), store.Settings);
+            next.SendMedia(lastMedia);
             try { ChangeActive(scene, store.Paused); }
             catch { next.Dispose(); throw; }
             desktop = next;
@@ -658,6 +713,13 @@ namespace Luminous
             string mode = store.Paused ? "已暂停" : focusPause ? "专注暂停" : suspended ? "节能暂停" : "桌面";
             Get<TextBlock>("Status").Text = store.Active == null ? "当前使用系统壁纸"
                 : desktop.Attached ? mode + "  ·  " + store.Active.Name : "桌面未连接，请重新应用";
+
+            bool desktopRunning = desktop.Attached && !(suspended || focusPause || store.Paused)
+                && store.Active != null && store.Active.Dynamic;
+            bool previewRunning = !(suspended || hidePreview) && draft != null && draft.Dynamic;
+            bool wantTelemetry = store.Settings.AudioReactive && (desktopRunning || previewRunning);
+            if (audioEngine != null) audioEngine.SetActive(wantTelemetry);
+            if (mediaEngine != null) mediaEngine.SetActive(wantTelemetry);
         }
 
         void Listen()
@@ -711,6 +773,8 @@ namespace Luminous
         protected override void OnClosed(EventArgs e)
         {
             reconnect.Stop();
+            if (audioEngine != null) audioEngine.Dispose();
+            if (mediaEngine != null) mediaEngine.Dispose();
             if (fullscreenMonitor != null) fullscreenMonitor.Dispose();
             if (settingsWindow != null) settingsWindow.Close();
             SystemEvents.SessionSwitch -= SessionChanged;

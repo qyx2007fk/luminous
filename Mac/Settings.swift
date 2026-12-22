@@ -3,6 +3,7 @@ import AppKit
 struct Preferences: Codable, Equatable {
     var fps = 60
     var quality = 2
+    var audioReactive = true
     var pauseOnFullscreen = true
     var pauseOnLowPower = true
     var pausePreviewHidden = true
@@ -20,6 +21,7 @@ struct Preferences: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
         quality = try c.decodeIfPresent(Int.self, forKey: .quality) ?? 2
+        audioReactive = try c.decodeIfPresent(Bool.self, forKey: .audioReactive) ?? true
         pauseOnFullscreen = try c.decodeIfPresent(Bool.self, forKey: .pauseOnFullscreen) ?? true
         pauseOnLowPower = try c.decodeIfPresent(Bool.self, forKey: .pauseOnLowPower) ?? true
         pausePreviewHidden = try c.decodeIfPresent(Bool.self, forKey: .pausePreviewHidden) ?? true
@@ -43,6 +45,7 @@ final class SettingsWindow: NSWindow {
     private let onChange: (Preferences) -> Void
     private var fpsButtons = [Pill]()
     private var qualityButtons = [Pill]()
+    private var audioBox: NSButton!
     private var fullscreenBox: NSButton!
     private var lowPowerBox: NSButton!
     private var previewBox: NSButton!
@@ -52,7 +55,7 @@ final class SettingsWindow: NSWindow {
     init(initial: Preferences, onChange: @escaping (Preferences) -> Void) {
         self.prefs = initial
         self.onChange = onChange
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 678),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 722),
                    styleMask: [.titled, .closable, .fullSizeContentView],
                    backing: .buffered, defer: false)
         title = "Luminous · 设置"
@@ -89,7 +92,7 @@ final class SettingsWindow: NSWindow {
     }
 
     private func buildUI() {
-        let root = Surface(frame: NSRect(x: 0, y: 0, width: 540, height: 678))
+        let root = Surface(frame: NSRect(x: 0, y: 0, width: 540, height: 722))
         root.style(ink)
         contentView = root
 
@@ -124,26 +127,29 @@ final class SettingsWindow: NSWindow {
         wrapNote("调整实时着色器与画布像素倍率。省电/均衡适合多屏或核显降低 GPU 占用；极清/超清在 Retina 与 4K 屏呈现最锐利细节。",
                  NSRect(x: 18, y: 182, width: 460, height: 34), in: perf)
 
-        // Card 2: Focus, Power & Launch Strategy
-        let power = card(NSRect(x: 22, y: 300, width: 496, height: 232), in: root)
+        // Card 2: Interactive, Focus, Power & Launch Strategy
+        let power = card(NSRect(x: 22, y: 300, width: 496, height: 276), in: root)
+        audioBox = makeToggle("启用系统音频律动与正在播放音乐胶囊",
+                              "实时捕获系统音频频谱驱动音乐可视化与桌面灵动音乐胶囊，静音时自动 0 占用休眠。",
+                              y: 14, in: power)
         fullscreenBox = makeToggle("全屏应用或游戏时自动暂停壁纸",
                                    "检测到其他全屏窗口、全屏视频或游戏时自动 0 占用暂停渲染，切回桌面立即恢复。",
-                                   y: 14, in: power)
+                                   y: 58, in: power)
         lowPowerBox = makeToggle("系统低电量模式时自动暂停壁纸",
                                  "开启低电量/省电模式时自动挂起渲染以延长续航；取消勾选则始终保持播放。",
-                                 y: 58, in: power)
+                                 y: 102, in: power)
         previewBox = makeToggle("关闭或遮挡编辑器时暂停预览画面",
                                 "编辑器退入后台或隐藏时停止编辑区预览渲染，避免与桌面壁纸双重消耗显卡。",
-                                y: 102, in: power)
+                                y: 146, in: power)
         restoreBox = makeToggle("启动时自动恢复上次应用的桌面壁纸",
                                 "重新打开 Luminous 时自动接管桌面播放；取消勾选后仅打开主界面。",
-                                y: 146, in: power)
+                                y: 190, in: power)
         launchBox = makeToggle("开机登录时在后台自动启动 Luminous",
                                "登录系统后静默接管桌面壁纸播放，不弹出主编辑窗口。",
-                               y: 190, in: power)
+                               y: 234, in: power)
 
         // Card 3: Guide & About
-        let guide = card(NSRect(x: 22, y: 544, width: 496, height: 74), in: root)
+        let guide = card(NSRect(x: 22, y: 588, width: 496, height: 74), in: root)
         guide.label("使用提示与说明", NSRect(x: 18, y: 10, width: 200, height: 18), 13, mint, .semibold)
         wrapNote("• 所有设置即时生效并自动保存。推荐搭配：插电「60 FPS + 极清」，离电「30 FPS + 省电」。\n• 完全离线运行，支持导入 4K60 视频（MP4/MOV/WebM）、单文件 HTML、多文件 Web 场景包（ZIP/目录）与高清图片。",
                  NSRect(x: 18, y: 32, width: 460, height: 36), in: guide)
@@ -151,13 +157,13 @@ final class SettingsWindow: NSWindow {
         // Footer actions
         let reset = Pill(title: "恢复默认", target: self, action: #selector(resetDefaults))
         reset.isBordered = false
-        reset.frame = NSRect(x: 22, y: 630, width: 96, height: 34)
+        reset.frame = NSRect(x: 22, y: 674, width: 96, height: 34)
         reset.update(false)
         root.addSubview(reset)
 
         let done = Pill(title: "完成", target: self, action: #selector(closeSheet))
         done.isBordered = false
-        done.frame = NSRect(x: 422, y: 630, width: 96, height: 34)
+        done.frame = NSRect(x: 422, y: 674, width: 96, height: 34)
         done.update(true)
         root.addSubview(done)
     }
@@ -174,6 +180,7 @@ final class SettingsWindow: NSWindow {
     private func syncUI() {
         for b in fpsButtons { b.update(b.tag == prefs.safeFps) }
         for b in qualityButtons { b.update(b.tag == prefs.safeQuality) }
+        audioBox.state = prefs.audioReactive ? .on : .off
         fullscreenBox.state = prefs.pauseOnFullscreen ? .on : .off
         lowPowerBox.state = prefs.pauseOnLowPower ? .on : .off
         previewBox.state = prefs.pausePreviewHidden ? .on : .off
@@ -197,6 +204,7 @@ final class SettingsWindow: NSWindow {
     }
 
     @objc private func toggleChanged() {
+        prefs.audioReactive = audioBox.state == .on
         prefs.pauseOnFullscreen = fullscreenBox.state == .on
         prefs.pauseOnLowPower = lowPowerBox.state == .on
         prefs.pausePreviewHidden = previewBox.state == .on

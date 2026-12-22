@@ -43,6 +43,7 @@ namespace Luminous
         bool wasInside;
         int slot;
         LocalPage page;
+        MediaTelemetry lastMedia = MediaTelemetry.Empty;
         bool sceneInteractive;
         public Action<SceneSchema> OnSchema;
 
@@ -79,7 +80,7 @@ namespace Luminous
                 slot = 0;
                 trailImage = next.Trail == 0 ? null : Images.Resource("trail" + (next.Trail-1) + ".png",96);
             }
-            if (scene == null || next.FileName != scene.FileName)
+            if (scene == null || next.FileName != scene.FileName || next.Vivify != scene.Vivify)
             {
                 sceneInteractive = false;
                 if (page != null)
@@ -90,9 +91,11 @@ namespace Luminous
                 }
                 if (next.Dynamic)
                 {
-                    page = new LocalPage(next.FileName, next.Video);
+                    int mode = next.Video ? 1 : next.VivifiedPhoto ? 2 : 0;
+                    page = new LocalPage(next.FileName, mode);
                     page.SetQuality(renderPrefs.SafeFps(), renderPrefs.QualityScale());
                     page.SetProps(next.Props);
+                    page.SendMedia(lastMedia);
                     page.OnSchema = schema => {
                         sceneInteractive = schema != null && schema.Interactive;
                         UpdateTimer();

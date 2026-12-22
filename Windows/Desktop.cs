@@ -321,6 +321,16 @@ namespace Luminous
             foreach (var view in views) view.SetSceneProps(props);
         }
 
+        public void SendAudio(AudioTelemetry frame)
+        {
+            foreach (var view in views) view.SendAudio(frame);
+        }
+
+        public void SendMedia(MediaTelemetry info)
+        {
+            foreach (var view in views) view.SendMedia(info);
+        }
+
         public void Pause(bool pause)
         {
             foreach (var view in views) view.Pause(pause);

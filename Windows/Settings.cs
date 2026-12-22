@@ -13,6 +13,7 @@ namespace Luminous
     {
         public int Fps = 60;
         public int Quality = 2;
+        public bool AudioReactive = true;
         public bool PauseOnFullscreen = true;
         public bool PauseOnLowPower = true;
         public bool PausePreviewHidden = true;
@@ -78,6 +79,7 @@ namespace Luminous
         readonly Action<Preferences> onChange;
         readonly List<Button> fpsButtons = new List<Button>();
         readonly List<Button> qualityButtons = new List<Button>();
+        CheckBox audioBox;
         CheckBox fullscreenBox;
         CheckBox lowPowerBox;
         CheckBox previewBox;
@@ -236,11 +238,14 @@ namespace Luminous
                 0, 8));
             root.Children.Add(Card(perf, 14));
 
-            // Card 2: Focus, Power & Launch Strategy
+            // Card 2: Interactive, Focus, Power & Launch Strategy
             var power = new StackPanel();
+            audioBox = MakeToggle(power,
+                "启用系统音频律动与正在播放音乐胶囊",
+                "通过 WASAPI 实时捕获系统音频频谱驱动可视化壁纸与灵动音乐胶囊，静音自动 0 占用休眠。", 0);
             fullscreenBox = MakeToggle(power,
                 "全屏应用或游戏时自动暂停壁纸",
-                "检测到全屏游戏、全屏视频或独占窗口时自动 0 占用暂停渲染，切回桌面立即恢复。", 0);
+                "检测到全屏游戏、全屏视频或独占窗口时自动 0 占用暂停渲染，切回桌面立即恢复。", 8);
             lowPowerBox = MakeToggle(power,
                 "离电且低电量时自动暂停壁纸",
                 "笔记本使用电池且电量低于 20% 时自动挂起渲染以延长续航；取消勾选则始终保持播放。", 8);
@@ -306,6 +311,7 @@ namespace Luminous
                 b.Background = active ? Mint : Gray;
                 b.Foreground = active ? Ink : Brushes.White;
             }
+            audioBox.IsChecked = prefs.AudioReactive;
             fullscreenBox.IsChecked = prefs.PauseOnFullscreen;
             lowPowerBox.IsChecked = prefs.PauseOnLowPower;
             previewBox.IsChecked = prefs.PausePreviewHidden;
@@ -317,6 +323,7 @@ namespace Luminous
         void ToggleChanged()
         {
             if (syncing) return;
+            prefs.AudioReactive = audioBox.IsChecked == true;
             prefs.PauseOnFullscreen = fullscreenBox.IsChecked == true;
             prefs.PauseOnLowPower = lowPowerBox.IsChecked == true;
             prefs.PausePreviewHidden = previewBox.IsChecked == true;

@@ -39,7 +39,11 @@ namespace Luminous
         public static SceneSchema UniversalDefault()
         {
             var s = new SceneSchema();
-            s.Controls.Add(new SchemaControl { Id = "_clock", Label = "极简时钟", Type = "toggle", DefaultValue = "0" });
+            s.Controls.Add(new SchemaControl {
+                Id = "_clock", Label = "桌面时钟", Type = "select", DefaultValue = "0",
+                Options = new List<string>(new[] { "关闭", "极简", "纤细", "大字" })
+            });
+            s.Controls.Add(new SchemaControl { Id = "_music", Label = "音乐胶囊", Type = "toggle", DefaultValue = "1" });
             s.Controls.Add(new SchemaControl {
                 Id = "_mood", Label = "电影调色", Type = "select", DefaultValue = "0",
                 Options = new List<string>(new[] { "原色", "暖金", "青橙", "冷雾", "暗夜" })

@@ -11,6 +11,12 @@ final class VideoLayerView: NSView {
     private let clockContainer = NSView()
     private let hmLabel = NSTextField(labelWithString: "")
     private let dtLabel = NSTextField(labelWithString: "")
+    private let musicCapsule = NSVisualEffectView()
+    private let musicTitle = NSTextField(labelWithString: "")
+    private let musicArtist = NSTextField(labelWithString: "")
+    private var musicBars = [CALayer]()
+    private var currentMedia = MediaTelemetry.empty
+    private var clockStyle = 0
     private var clockTimer: Timer?
     private var paused = false
     private var playbackRate: Float = 1.0
@@ -45,6 +51,7 @@ final class VideoLayerView: NSView {
         layer?.addSublayer(vigLayer)
 
         setupClockOverlay()
+        setupMusicOverlay()
         player.playImmediately(atRate: playbackRate)
     }
 
@@ -66,6 +73,7 @@ final class VideoLayerView: NSView {
         tintLayer.frame = bounds
         vigLayer.frame = bounds
         layoutClock()
+        layoutMusic()
         CATransaction.commit()
     }
 
@@ -97,14 +105,100 @@ final class VideoLayerView: NSView {
     private func layoutClock() {
         let w = bounds.width
         let h = bounds.height
-        let hmSize = max(36, min(120, w * 0.08))
+        let hmSize: CGFloat
+        let weight: NSFont.Weight
+        let topFrac: CGFloat
+        switch clockStyle {
+        case 2:
+            hmSize = max(42, min(144, w * 0.095))
+            weight = .ultraLight
+            topFrac = 0.13
+        case 3:
+            hmSize = max(56, min(186, w * 0.125))
+            weight = .bold
+            topFrac = 0.36
+        default:
+            hmSize = max(36, min(122, w * 0.082))
+            weight = .thin
+            topFrac = 0.15
+        }
         let dtSize = max(12, min(19, w * 0.014))
-        hmLabel.font = .monospacedDigitSystemFont(ofSize: hmSize, weight: .ultraLight)
+        hmLabel.font = .monospacedDigitSystemFont(ofSize: hmSize, weight: weight)
         dtLabel.font = .systemFont(ofSize: dtSize, weight: .regular)
         let boxH = hmSize * 1.15 + dtSize * 2.0
-        clockContainer.frame = NSRect(x: 0, y: h * 0.15, width: w, height: boxH)
+        clockContainer.frame = NSRect(x: 0, y: h * topFrac, width: w, height: boxH)
         hmLabel.frame = NSRect(x: 0, y: 0, width: w, height: hmSize * 1.15)
         dtLabel.frame = NSRect(x: 0, y: hmSize * 1.12, width: w, height: dtSize * 1.7)
+    }
+
+    private func setupMusicOverlay() {
+        musicCapsule.wantsLayer = true
+        musicCapsule.material = .hudWindow
+        musicCapsule.blendingMode = .withinWindow
+        musicCapsule.state = .active
+        musicCapsule.layer?.cornerRadius = 24
+        musicCapsule.layer?.borderWidth = 1
+        musicCapsule.layer?.borderColor = NSColor(white: 1, alpha: 0.18).cgColor
+        musicCapsule.isHidden = true
+        addSubview(musicCapsule)
+
+        musicTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        musicTitle.textColor = NSColor(white: 1, alpha: 0.95)
+        musicTitle.lineBreakMode = .byTruncatingTail
+        musicCapsule.addSubview(musicTitle)
+
+        musicArtist.font = .systemFont(ofSize: 11, weight: .regular)
+        musicArtist.textColor = NSColor(white: 0.86, alpha: 0.75)
+        musicArtist.lineBreakMode = .byTruncatingTail
+        musicCapsule.addSubview(musicArtist)
+
+        for _ in 0..<6 {
+            let bar = CALayer()
+            bar.backgroundColor = mint.cgColor
+            bar.cornerRadius = 1.5
+            musicCapsule.layer?.addSublayer(bar)
+            musicBars.append(bar)
+        }
+        layoutMusic()
+    }
+
+    private func layoutMusic() {
+        let w = min(360, max(220, bounds.width * 0.34))
+        let h: CGFloat = 48
+        musicCapsule.frame = NSRect(x: (bounds.width - w) / 2, y: bounds.height - h - max(28, bounds.height * 0.055), width: w, height: h)
+        musicTitle.frame = NSRect(x: 18, y: 7, width: w - 78, height: 18)
+        musicArtist.frame = NSRect(x: 18, y: 25, width: w - 78, height: 15)
+        for (i, bar) in musicBars.enumerated() {
+            bar.frame = CGRect(x: w - 48 + CGFloat(i) * 5.5, y: 28, width: 3, height: 6)
+        }
+    }
+
+    private func refreshMusicOverlay() {
+        let enabled = (props["_music"] ?? "1") != "0"
+        let visible = enabled && currentMedia.playing && !currentMedia.title.isEmpty
+        musicCapsule.isHidden = !visible
+        if visible {
+            musicTitle.stringValue = currentMedia.title
+            musicArtist.stringValue = currentMedia.artist.isEmpty ? "正在播放" : currentMedia.artist
+        }
+    }
+
+    func sendMedia(_ info: MediaTelemetry) {
+        currentMedia = info
+        refreshMusicOverlay()
+    }
+
+    func sendAudio(_ frame: AudioTelemetry) {
+        guard !musicCapsule.isHidden, frame.active else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let w = musicCapsule.bounds.width
+        for (i, bar) in musicBars.enumerated() {
+            let idx = min(frame.bands.count - 1, i * 4 + 1)
+            let h = CGFloat(4.0 + frame.bands[idx] * 16.0)
+            bar.frame = CGRect(x: w - 48 + CGFloat(i) * 5.5, y: 33 - h, width: 3, height: h)
+        }
+        CATransaction.commit()
     }
 
     private func updateClockText() {
@@ -122,8 +216,11 @@ final class VideoLayerView: NSView {
 
     func setProps(_ next: [String: String]) {
         props = next
-        let showClock = next["_clock"] == "1" || next["_clock"] == "true"
+        let rawClock = next["_clock"] ?? "0"
+        clockStyle = rawClock == "true" ? 1 : max(0, min(3, Int(rawClock) ?? 0))
+        let showClock = clockStyle > 0
         clockContainer.isHidden = !showClock
+        layoutClock()
         if showClock && !paused {
             updateClockText()
             if clockTimer == nil {
@@ -135,6 +232,7 @@ final class VideoLayerView: NSView {
             clockTimer?.invalidate()
             clockTimer = nil
         }
+        refreshMusicOverlay()
 
         let mood = Int(next["_mood"] ?? "0") ?? 0
         switch mood {

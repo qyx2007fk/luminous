@@ -41,6 +41,7 @@ struct Scene: Codable, Equatable {
     var points: [PointLight]?
     var interaction: Interaction?
     var props: [String: String]?
+    var vivify: Bool?
 
     var controls: Interaction { interaction ?? Interaction() }
     var sceneProps: [String: String] { props ?? [:] }
@@ -49,7 +50,10 @@ struct Scene: Codable, Equatable {
     var isWebVideo: Bool { fileExtension == "webm" }
     var isVideo: Bool { isNativeVideo || isWebVideo }
     var isPackage: Bool { file.hasSuffix("/index.html") }
-    var isWeb: Bool { file.hasSuffix(".html") || isWebVideo }
+    var isRawHTML: Bool { file.hasSuffix(".html") }
+    var isStaticPhoto: Bool { !isVideo && !isRawHTML }
+    var isVivifiedPhoto: Bool { isStaticPhoto && (vivify == true) }
+    var isWeb: Bool { isRawHTML || isWebVideo || isVivifiedPhoto }
     var isDynamic: Bool { isWeb || isVideo }
 
     var isSafeLocalPath: Bool {
@@ -216,6 +220,7 @@ final class Canvas: NSView {
     var onSchema: ((SceneSchema) -> Void)?
     private var retiringViews = [NSView]()
     private var current = ""
+    private var currentVivify = false
     private var controls = Interaction()
     private var timer: Timer?
     private var lastPoint: CGPoint?
@@ -232,6 +237,7 @@ final class Canvas: NSView {
     private var lastSize = CGSize.zero
     private var isDynamicScene = false
     private var renderPrefs = Preferences()
+    private var lastMedia = MediaTelemetry.empty
     override var isFlipped: Bool { true }
 
     init(_ frame: NSRect) {
@@ -339,9 +345,10 @@ final class Canvas: NSView {
         defer { CATransaction.commit() }
         lastSize = bounds.size
         isDynamicScene = scene.isDynamic
-        let changed = current != scene.file
+        let changed = current != scene.file || currentVivify != scene.isVivifiedPhoto
         if changed {
             current = scene.file
+            currentVivify = scene.isVivifiedPhoto
             sceneInteractive = false
             lightMap = nil
             let oldPage = page
@@ -359,6 +366,7 @@ final class Canvas: NSView {
                 vv.autoresizingMask = [.width, .height]
                 vv.alphaValue = 0
                 vv.setProps(scene.sceneProps)
+                vv.sendMedia(lastMedia)
                 addSubview(vv, positioned: .below, relativeTo: overlay)
                 videoView = vv
                 NSAnimationContext.runAnimationGroup { ctx in
@@ -369,9 +377,11 @@ final class Canvas: NSView {
                 retireOldDynamicView(oldVideo)
                 onSchema?(.universalDefault)
             } else if scene.isWeb {
-                let html = LocalPage(frame: bounds, file: scene.file, videoMode: scene.isWebVideo)
+                let pageMode: LocalPage.Mode = scene.isWebVideo ? .video : (scene.isVivifiedPhoto ? .photo : .scene)
+                let html = LocalPage(frame: bounds, file: scene.file, mode: pageMode)
                 html.setQuality(fps: renderPrefs.safeFps, quality: renderPrefs.qualityScale)
                 html.setProps(scene.sceneProps)
+                html.sendMedia(lastMedia)
                 html.onSchema = { [weak self] schema in
                     guard let self else { return }
                     self.sceneInteractive = schema.interactive
@@ -427,6 +437,17 @@ final class Canvas: NSView {
     func setSceneProps(_ props: [String: String]) {
         page?.setProps(props)
         videoView?.setProps(props)
+    }
+
+    func sendAudio(_ frame: AudioTelemetry) {
+        page?.sendAudio(frame)
+        videoView?.sendAudio(frame)
+    }
+
+    func sendMedia(_ info: MediaTelemetry) {
+        lastMedia = info
+        page?.sendMedia(info)
+        videoView?.sendMedia(info)
     }
 
     func applyPreferences(_ prefs: Preferences) {
