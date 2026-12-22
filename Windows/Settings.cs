@@ -13,9 +13,11 @@ namespace Luminous
     {
         public int Fps = 60;
         public int Quality = 2;
+        public bool PauseOnFullscreen = true;
         public bool PauseOnLowPower = true;
         public bool PausePreviewHidden = true;
         public bool RestoreOnLaunch = true;
+        public bool LaunchAtLogin = false;
 
         public static readonly int[] FpsChoices = { 30, 60, 120 };
         public static readonly string[] FpsLabels = { "30 FPS 省电", "60 FPS 流畅", "120 FPS 高刷" };
@@ -76,9 +78,11 @@ namespace Luminous
         readonly Action<Preferences> onChange;
         readonly List<Button> fpsButtons = new List<Button>();
         readonly List<Button> qualityButtons = new List<Button>();
+        CheckBox fullscreenBox;
         CheckBox lowPowerBox;
         CheckBox previewBox;
         CheckBox restoreBox;
+        CheckBox launchBox;
         bool syncing;
 
         public SettingsDialog(Window owner, Preferences initial, Action<Preferences> onChange)
@@ -166,7 +170,7 @@ namespace Luminous
         static string AppVersion()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            if (v == null) return "2.8.1";
+            if (v == null) return "3.0";
             return v.Build > 0 ? v.Major + "." + v.Minor + "." + v.Build : v.Major + "." + v.Minor;
         }
 
@@ -232,17 +236,23 @@ namespace Luminous
                 0, 8));
             root.Children.Add(Card(perf, 14));
 
-            // Card 2: Power & Playback Strategy
+            // Card 2: Focus, Power & Launch Strategy
             var power = new StackPanel();
+            fullscreenBox = MakeToggle(power,
+                "全屏应用或游戏时自动暂停壁纸",
+                "检测到全屏游戏、全屏视频或独占窗口时自动 0 占用暂停渲染，切回桌面立即恢复。", 0);
             lowPowerBox = MakeToggle(power,
                 "离电且低电量时自动暂停壁纸",
-                "笔记本使用电池且电量低于 20% 时自动挂起渲染以延长续航；取消勾选则始终保持播放。", 0);
+                "笔记本使用电池且电量低于 20% 时自动挂起渲染以延长续航；取消勾选则始终保持播放。", 8);
             previewBox = MakeToggle(power,
                 "隐藏或最小化编辑器时暂停预览画面",
-                "编辑器退入后台或最小化时停止编辑区预览渲染，避免与桌面壁纸双重消耗显卡。", 10);
+                "编辑器退入后台或最小化时停止编辑区预览渲染，避免与桌面壁纸双重消耗显卡。", 8);
             restoreBox = MakeToggle(power,
                 "启动时自动恢复上次应用的桌面壁纸",
-                "重新打开 Luminous 时自动接管桌面播放；取消勾选后仅打开主界面。", 10);
+                "重新打开 Luminous 时自动接管桌面播放；取消勾选后仅打开主界面。", 8);
+            launchBox = MakeToggle(power,
+                "开机登录时在后台自动启动 Luminous",
+                "登录 Windows 后静默在系统托盘启动并接管桌面壁纸，不弹出主编辑窗口。", 8);
             root.Children.Add(Card(power, 12));
 
             // Card 3: Guide & About
@@ -255,7 +265,7 @@ namespace Luminous
             });
             guide.Children.Add(Note(
                 "• 所有设置即时生效并自动保存。推荐搭配：插电「60 FPS + 极清」，离电「30 FPS + 省电」。\n" +
-                "• 完全本地离线运行，内置壁纸默认关闭鼠标跟随；支持导入最大 8 MB 自包含 HTML 动效与图片。",
+                "• 完全本地离线运行，支持导入 4K60 视频（MP4/MOV/WebM）、单文件 HTML、多文件 Web 场景包（ZIP）与图片。",
                 0, 6));
             root.Children.Add(Card(guide, 12));
 
@@ -296,18 +306,22 @@ namespace Luminous
                 b.Background = active ? Mint : Gray;
                 b.Foreground = active ? Ink : Brushes.White;
             }
+            fullscreenBox.IsChecked = prefs.PauseOnFullscreen;
             lowPowerBox.IsChecked = prefs.PauseOnLowPower;
             previewBox.IsChecked = prefs.PausePreviewHidden;
             restoreBox.IsChecked = prefs.RestoreOnLaunch;
+            launchBox.IsChecked = prefs.LaunchAtLogin;
             syncing = false;
         }
 
         void ToggleChanged()
         {
             if (syncing) return;
+            prefs.PauseOnFullscreen = fullscreenBox.IsChecked == true;
             prefs.PauseOnLowPower = lowPowerBox.IsChecked == true;
             prefs.PausePreviewHidden = previewBox.IsChecked == true;
             prefs.RestoreOnLaunch = restoreBox.IsChecked == true;
+            prefs.LaunchAtLogin = launchBox.IsChecked == true;
             Emit();
         }
 

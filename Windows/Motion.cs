@@ -43,6 +43,8 @@ namespace Luminous
         bool wasInside;
         int slot;
         LocalPage page;
+        bool sceneInteractive;
+        public Action<SceneSchema> OnSchema;
 
         void Setup()
         {
@@ -64,7 +66,7 @@ namespace Luminous
 
         void UpdateTimer()
         {
-            bool watch = scene != null && !editingLights && (scene.Depth > 0 || scene.Trail > 0);
+            bool watch = scene != null && !editingLights && (scene.Depth > 0 || scene.Trail > 0 || sceneInteractive);
             timer.IsEnabled = watch && !suspended && IsLoaded;
         }
 
@@ -79,19 +81,34 @@ namespace Luminous
             }
             if (scene == null || next.FileName != scene.FileName)
             {
+                sceneInteractive = false;
                 if (page != null)
                 {
                     page.Dispose();
                     camera.Children.Remove(page);
                     page = null;
                 }
-                if (next.Web)
+                if (next.Dynamic)
                 {
-                    page = new LocalPage(next.FileName);
+                    page = new LocalPage(next.FileName, next.Video);
                     page.SetQuality(renderPrefs.SafeFps(), renderPrefs.QualityScale());
-                    camera.Children.Insert(1,page);
+                    page.SetProps(next.Props);
+                    page.OnSchema = schema => {
+                        sceneInteractive = schema != null && schema.Interactive;
+                        UpdateTimer();
+                        if (OnSchema != null) OnSchema(schema);
+                    };
+                    camera.Children.Insert(1, page);
                     page.Pause(suspended);
                 }
+                else if (OnSchema != null)
+                {
+                    OnSchema(new SceneSchema());
+                }
+            }
+            else if (page != null)
+            {
+                page.SetProps(next.Props);
             }
             scene = next.Copy();
             Camera();
@@ -115,7 +132,7 @@ namespace Luminous
             }
             if (ActualWidth < 1 || ActualHeight < 1) return;
             if (lightMap == null) lightMap = new LightMap(ImageSource,ActualWidth,ActualHeight);
-            illumination.Stretch = scene.Web ? Stretch.Fill : Stretch.UniformToFill;
+            illumination.Stretch = scene.Dynamic ? Stretch.Fill : Stretch.UniformToFill;
             illumination.Source = lightMap.Illuminate(scene.Points);
         }
 
@@ -136,10 +153,10 @@ namespace Luminous
                     previous = null;
                     pan.X = pan.Y = 0;
                 }
-                if (page != null && scene.Depth > 0) page.SendPointer(0.5, 0.5, false, false);
+                if (page != null && (scene.Depth > 0 || sceneInteractive)) page.SendPointer(0.5, 0.5, false, false);
                 return;
             }
-            if (page != null && scene.Depth > 0 && ActualWidth > 1 && ActualHeight > 1)
+            if (page != null && (scene.Depth > 0 || sceneInteractive) && ActualWidth > 1 && ActualHeight > 1)
                 page.SendPointer(p.X / ActualWidth, p.Y / ActualHeight, true, down);
             pan.X = (ActualWidth / 2 - p.X) * scene.Depth * .0014;
             pan.Y = (ActualHeight / 2 - p.Y) * scene.Depth * .0014;

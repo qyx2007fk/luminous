@@ -9,7 +9,8 @@ $flags = @('/nologo','/target:winexe','/platform:anycpu','/optimize+','/out:dist
     '/resource:Windows\Editor.xaml,Editor.xaml', '/reference:System.Xaml.dll',
     '/reference:Windows\WebView2\Microsoft.Web.WebView2.Core.dll',
     '/reference:Windows\WebView2\Microsoft.Web.WebView2.Wpf.dll',
-    '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll')
+    '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll',
+    '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll')
 foreach ($lib in 'WindowsBase','PresentationFramework','PresentationCore') {
     $flags += "/reference:$framework\WPF\$lib.dll"
 }

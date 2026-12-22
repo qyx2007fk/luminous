@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,20 +16,27 @@ namespace Luminous
     sealed class LocalPage : Grid, IDisposable
     {
         static Task<CoreWebView2Environment> sharedEnvironment;
+        static readonly object runtimeLock = new object();
+        static string hostRuntimeDir;
+        static string builtinRuntimeDir;
+
         readonly string file;
+        readonly bool videoMode;
         readonly Image still = new Image { Stretch = Stretch.UniformToFill };
         WebView2CompositionControl browser;
         bool paused, disposed, ready;
         double speed = 1;
         int fps = 60;
         double quality = 1.5;
+        string propsJson = "{}";
         int generation;
+        public Action<SceneSchema> OnSchema;
 
-        public LocalPage(string name)
+        public LocalPage(string name, bool video)
         {
             file = name;
+            videoMode = video;
             IsHitTestVisible = false;
-            // Immediately display poster thumbnail so switching/mounting never flashes black or white.
             if (Images.Builtins.Exists(item => item.FileName == file))
             {
                 try { still.Source = Images.Resource("t" + Path.GetFileNameWithoutExtension(file) + ".jpg", 1280); }
@@ -35,6 +44,43 @@ namespace Luminous
             }
             Children.Add(still);
             Loaded += (o, e) => Start();
+        }
+
+        static void EnsureRuntimeExtracted()
+        {
+            lock (runtimeLock)
+            {
+                if (hostRuntimeDir != null && Directory.Exists(hostRuntimeDir) && Directory.Exists(builtinRuntimeDir))
+                    return;
+                var ver = Assembly.GetExecutingAssembly().GetName().Version;
+                string tag = ver == null ? "3.0" : (ver.Major + "." + ver.Minor + "." + ver.Build);
+                string root = Path.Combine(Store.Folder, "Runtime", "v" + tag);
+                hostRuntimeDir = Path.Combine(root, "Host");
+                builtinRuntimeDir = Path.Combine(root, "Builtins");
+                Directory.CreateDirectory(hostRuntimeDir);
+                Directory.CreateDirectory(builtinRuntimeDir);
+
+                ExtractResource("frame.html", Path.Combine(hostRuntimeDir, "frame.html"));
+                ExtractResource("video.html", Path.Combine(hostRuntimeDir, "video.html"));
+                foreach (var item in Images.Builtins)
+                {
+                    if (item.Web)
+                        ExtractResource(item.FileName, Path.Combine(builtinRuntimeDir, item.FileName));
+                }
+            }
+        }
+
+        static void ExtractResource(string resourceName, string targetPath)
+        {
+            using (var src = Images.Open(resourceName))
+            {
+                if (src == null) return;
+                if (File.Exists(targetPath) && new FileInfo(targetPath).Length == src.Length) return;
+                string tmp = targetPath + ".tmp";
+                using (var dst = File.Create(tmp)) src.CopyTo(dst);
+                if (File.Exists(targetPath)) File.Replace(tmp, targetPath, null);
+                else File.Move(tmp, targetPath);
+            }
         }
 
         static Task<CoreWebView2Environment> GetEnvironmentAsync()
@@ -51,24 +97,37 @@ namespace Luminous
             return sharedEnvironment;
         }
 
-        static bool Allowed(string url)
+        void ResolveSceneMapping(out string sceneFolder, out string entryRel, out string singleFileOnly)
         {
-            return url == "about:blank" || url == "about:srcdoc"
-                || (url != null && url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase));
-        }
-
-        byte[] ReadBytes()
-        {
+            EnsureRuntimeExtracted();
             if (Images.Builtins.Exists(item => item.FileName == file))
             {
-                using (var stream = Images.Open(file))
-                using (var copy = new MemoryStream())
-                {
-                    stream.CopyTo(copy);
-                    return copy.ToArray();
-                }
+                sceneFolder = builtinRuntimeDir;
+                entryRel = file;
+                singleFileOnly = file;
+                return;
             }
-            return File.ReadAllBytes(Path.Combine(Store.Folder, file));
+            if (file.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                string id = file.Substring(0, file.IndexOf('/'));
+                sceneFolder = Path.Combine(Store.Folder, id);
+                entryRel = "index.html";
+                singleFileOnly = null;
+                return;
+            }
+            sceneFolder = Store.Folder;
+            entryRel = file;
+            singleFileOnly = file;
+        }
+
+        static bool AllowedHost(Uri uri)
+        {
+            if (uri == null) return false;
+            if (uri.Scheme == "about" || uri.Scheme == "data" || uri.Scheme == "blob") return true;
+            if (uri.Scheme == "https" && (uri.Host.Equals("luminous.host", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("luminous.scene", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            return false;
         }
 
         public void SendPointer(double nx, double ny, bool active, bool down)
@@ -94,6 +153,12 @@ namespace Luminous
             PushConfig();
         }
 
+        public void SetProps(List<SceneProp> props)
+        {
+            propsJson = SceneSchema.SerializePropsJson(props);
+            PushProps();
+        }
+
         void PushConfig()
         {
             var web = browser;
@@ -101,6 +166,13 @@ namespace Luminous
             string js = string.Format(CultureInfo.InvariantCulture, "luminousConfig({0:0.###},{1},{2:0.##})",
                 speed, fps, quality);
             try { var _ = web.CoreWebView2.ExecuteScriptAsync(js); } catch (Exception) { }
+        }
+
+        void PushProps()
+        {
+            var web = browser;
+            if (!ready || disposed || web == null || web.CoreWebView2 == null) return;
+            try { var _ = web.CoreWebView2.ExecuteScriptAsync("luminousProps(" + propsJson + ")"); } catch (Exception) { }
         }
 
         void ApplyPauseToWeb()
@@ -116,6 +188,9 @@ namespace Luminous
             if (disposed || !IsLoaded || browser != null) return;
             try
             {
+                string sceneFolder, entryRel, singleFileOnly;
+                ResolveSceneMapping(out sceneFolder, out entryRel, out singleFileOnly);
+
                 var web = new WebView2CompositionControl {
                     DefaultBackgroundColor = System.Drawing.Color.Transparent
                 };
@@ -124,7 +199,6 @@ namespace Luminous
                 still.BeginAnimation(OpacityProperty, null);
                 still.Opacity = 1;
                 Children.Insert(0, web);
-                // The composition control needs its window and visual tree before initialization.
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 if (web != browser) return;
                 var env = await GetEnvironmentAsync();
@@ -137,44 +211,74 @@ namespace Luminous
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
-                core.Settings.IsWebMessageEnabled = false;
+                core.Settings.IsWebMessageEnabled = true;
                 core.Settings.AreDefaultScriptDialogsEnabled = false;
                 core.IsMuted = true;
                 core.NewWindowRequested += (o, e) => e.Handled = true;
                 core.PermissionRequested += (o, e) => e.State = CoreWebView2PermissionState.Deny;
                 core.DownloadStarting += (o, e) => e.Cancel = true;
-                // Only the initial NavigateToString call may supply a data document.
+
+                core.SetVirtualHostNameToFolderMapping("luminous.host", hostRuntimeDir, CoreWebView2HostResourceAccessKind.Deny);
+                core.SetVirtualHostNameToFolderMapping("luminous.scene", sceneFolder, CoreWebView2HostResourceAccessKind.Allow);
+
+                core.WebMessageReceived += (o, e) => {
+                    if (web != browser || disposed) return;
+                    try
+                    {
+                        string msg = e.TryGetWebMessageAsString();
+                        var schema = SceneSchema.ParseJson(msg);
+                        if (schema != null && OnSchema != null) OnSchema(schema);
+                    }
+                    catch (Exception) { }
+                };
+
+                string hostUrl = videoMode ? "https://luminous.host/video.html" : "https://luminous.host/frame.html";
                 bool first = true;
                 core.NavigationStarting += (o, e) => {
-                    e.Cancel = !first || !(e.Uri == "about:blank" || e.Uri.StartsWith("data:text/html", StringComparison.Ordinal));
+                    e.Cancel = !first || !string.Equals(e.Uri, hostUrl, StringComparison.OrdinalIgnoreCase);
                     first = false;
                 };
-                core.FrameNavigationStarting += (o, e) => e.Cancel = !Allowed(e.Uri);
+                core.FrameNavigationStarting += (o, e) => {
+                    Uri u;
+                    e.Cancel = !Uri.TryCreate(e.Uri, UriKind.Absolute, out u) || !AllowedHost(u);
+                };
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 core.WebResourceRequested += (o, e) => {
                     Uri uri;
-                    if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out uri)
-                        || (uri.Scheme != "about" && uri.Scheme != "data" && uri.Scheme != "blob"))
+                    if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out uri) || !AllowedHost(uri))
+                    {
                         e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Offline", "");
+                        return;
+                    }
+                    if (singleFileOnly != null && uri.Scheme == "https" && uri.Host.Equals("luminous.scene", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string reqPath = Uri.UnescapeDataString(uri.AbsolutePath).TrimStart('/');
+                        if (!reqPath.Equals(singleFileOnly, StringComparison.OrdinalIgnoreCase))
+                        {
+                            e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+                        }
+                    }
                 };
-                byte[] bytes = ReadBytes();
+
                 core.NavigationCompleted += async (o, e) => {
                     if (web != browser || !e.IsSuccess) return;
                     try
                     {
-                        await core.ExecuteScriptAsync("wallpaper('" + Convert.ToBase64String(bytes) + "')");
+                        string sceneUrl = "https://luminous.scene/" + Uri.EscapeDataString(entryRel).Replace("%2F", "/");
+                        string call = videoMode ? ("loadVideoUrl('" + sceneUrl + "')") : ("loadSceneUrl('" + sceneUrl + "')");
+                        await core.ExecuteScriptAsync(call);
                         if (web != browser) return;
                         ready = true;
-                        SetSpeed(speed);
+                        PushConfig();
+                        PushProps();
                         ApplyPauseToWeb();
                         await Task.Delay(140);
                         if (web != browser || disposed) return;
-                        still.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(220)));
+                        still.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260)));
                     }
                     catch (Exception ex) { if (web == browser) Failure(ex); }
                 };
-                using (var reader = new StreamReader(Images.Open("frame.html")))
-                    core.NavigateToString(reader.ReadToEnd());
+                core.Navigate(hostUrl);
             }
             catch (Exception ex) { if (!disposed) Failure(ex); }
         }
@@ -182,7 +286,7 @@ namespace Luminous
         void Failure(Exception error)
         {
             Release();
-            Children.Add(new TextBlock { Text = "无法载入 HTML，请检查 WebView2 运行时。\n" + error.Message,
+            Children.Add(new TextBlock { Text = "无法载入动态壁纸，请检查 Edge WebView2 运行时。\n" + error.Message,
                 Foreground = Brushes.White, Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap });
         }
 
@@ -201,7 +305,6 @@ namespace Luminous
             if (value == paused || disposed) return;
             paused = value;
             generation++;
-            // Non-destructive pause inside the page avoids WebView2 reload flicker/black flashes.
             if (browser == null && !paused) { Start(); return; }
             ApplyPauseToWeb();
         }

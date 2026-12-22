@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -22,15 +23,52 @@ namespace Luminous
         public int Light = 100;
         public int Trail, Depth, Lamp;
         public int TrailSize = 50, Length = 50, Glow = 60, Radius = 55;
-        public bool Web { get { return FileName.EndsWith(".html"); } }
+        public List<SceneProp> Props = new List<SceneProp>();
+        public bool Video
+        {
+            get
+            {
+                if (FileName == null) return false;
+                string ext = Path.GetExtension(FileName).ToLowerInvariant();
+                return ext == ".mp4" || ext == ".mov" || ext == ".webm";
+            }
+        }
+        public bool Package { get { return FileName != null && FileName.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase); } }
+        public bool Web { get { return FileName != null && FileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase); } }
+        public bool Dynamic { get { return Web || Video; } }
 
         public List<PointLight> Points = new List<PointLight>();
 
         public Scene Copy()
         {
             var copy = (Scene)MemberwiseClone();
-            copy.Points = Points.ConvertAll(p => p.Copy());
+            copy.Points = Points == null ? new List<PointLight>() : Points.ConvertAll(p => p.Copy());
+            copy.Props = Props == null ? new List<SceneProp>() : Props.ConvertAll(p => p.Copy());
             return copy;
+        }
+
+        public string GetProp(string key, string fallback)
+        {
+            if (Props != null)
+            {
+                for (int i = 0; i < Props.Count; i++)
+                    if (Props[i] != null && Props[i].Key == key) return Props[i].Value ?? fallback;
+            }
+            return fallback;
+        }
+
+        public void SetProp(string key, string value)
+        {
+            if (Props == null) Props = new List<SceneProp>();
+            for (int i = 0; i < Props.Count; i++)
+            {
+                if (Props[i] != null && Props[i].Key == key)
+                {
+                    Props[i].Value = value;
+                    return;
+                }
+            }
+            Props.Add(new SceneProp { Key = key, Value = value });
         }
 
         public void RestoreLight()
@@ -55,8 +93,23 @@ namespace Luminous
         {
             if (Images.Builtins.Exists(item => item.FileName == FileName))
                 return Images.Resource(Web ? "t" + Path.GetFileNameWithoutExtension(FileName) + ".jpg" : (size <= 640 ? "t" : "") + FileName, size);
-            if (!Store.IsLocal(FileName)) throw new InvalidDataException("图片路径无效");
-            if (Web && File.Exists(Path.Combine(Store.Folder, FileName))) return Images.Resource("icon.png", 420);
+            if (!Store.IsLocal(FileName)) throw new InvalidDataException("文件路径无效");
+            if (Package)
+            {
+                string id = FileName.Substring(0, FileName.IndexOf('/'));
+                string dir = Path.Combine(Store.Folder, id);
+                if (!File.Exists(Path.Combine(dir, "index.html"))) throw new FileNotFoundException("找不到场景包入口。");
+                foreach (string name in new[] { "preview.jpg", "preview.png", "thumb.jpg", "cover.jpg" })
+                {
+                    string p = Path.Combine(dir, name);
+                    if (File.Exists(p))
+                    {
+                        using (var f = File.OpenRead(p)) return Images.Decode(f, size);
+                    }
+                }
+                return Images.Resource("icon.png", 420);
+            }
+            if (Dynamic && File.Exists(Path.Combine(Store.Folder, FileName))) return Images.Resource("icon.png", 420);
             using (var file = File.OpenRead(Path.Combine(Store.Folder, FileName)))
                 return Images.Decode(file, size);
         }
@@ -100,8 +153,8 @@ namespace Luminous
                 var store = (Store)Serializer.Deserialize(reader);
                 store.Saved.RemoveAll(s => s == null || !s.IsValid());
                 if (store.Active != null && !store.Active.IsValid()) store.Active = null;
-                foreach (var item in store.Saved) { MigrateLegacyBuiltin(item); item.RestoreLight(); }
-                if (store.Active != null) { MigrateLegacyBuiltin(store.Active); store.Active.RestoreLight(); }
+                foreach (var item in store.Saved) { MigrateLegacyBuiltin(item); item.RestoreLight(); if (item.Props == null) item.Props = new List<SceneProp>(); }
+                if (store.Active != null) { MigrateLegacyBuiltin(store.Active); store.Active.RestoreLight(); if (store.Active.Props == null) store.Active.Props = new List<SceneProp>(); }
                 if (store.Settings == null) store.Settings = new Preferences();
                 return store;
             }
@@ -118,8 +171,15 @@ namespace Luminous
 
         public static bool IsLocal(string file)
         {
+            if (string.IsNullOrEmpty(file)) return false;
             Guid id;
-            return file != null && (file.EndsWith(".jpg") || file.EndsWith(".html"))
+            if (file.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                string folder = file.Substring(0, file.Length - "/index.html".Length);
+                return Guid.TryParseExact(folder, "N", out id);
+            }
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            return (ext == ".jpg" || ext == ".html" || ext == ".mp4" || ext == ".mov" || ext == ".webm")
                 && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out id);
         }
 
@@ -127,7 +187,18 @@ namespace Luminous
         {
             if (!IsLocal(file) || (Active != null && Active.FileName == file)
                 || Saved.Exists(s => s.FileName == file)) return;
-            File.Delete(Path.Combine(Folder, file));
+            try
+            {
+                if (file.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    string folder = Path.Combine(Folder, file.Substring(0, file.IndexOf('/')));
+                    if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                    return;
+                }
+                string full = Path.Combine(Folder, file);
+                if (File.Exists(full)) File.Delete(full);
+            }
+            catch (Exception) { }
         }
 
         static byte[] DecodeHtmlToUtf8(byte[] raw)
@@ -152,16 +223,17 @@ namespace Luminous
 
         Scene ImportPage(string source)
         {
+            long limit = 64L * 1024 * 1024;
             long size = new FileInfo(source).Length;
-            if (size == 0 || size > 8*1024*1024) throw new InvalidDataException("请选择 8 MB 以内的单文件 HTML。");
+            if (size == 0 || size > limit) throw new InvalidDataException("请选择 64 MB 以内的单文件 HTML。");
             var bytes = DecodeHtmlToUtf8(File.ReadAllBytes(source));
-            if (bytes.Length == 0 || bytes.Length > 8*1024*1024) throw new InvalidDataException("转换后的 HTML 超过 8 MB 限制。");
+            if (bytes.Length == 0 || bytes.Length > limit) throw new InvalidDataException("转换后的 HTML 超过 64 MB 限制。");
             var item = new Scene { Name = Path.GetFileNameWithoutExtension(source),
-                FileName = Guid.NewGuid().ToString("N")+".html", Strength = 0 };
+                FileName = Guid.NewGuid().ToString("N") + ".html", Strength = 0 };
             Directory.CreateDirectory(Folder);
             try
             {
-                File.WriteAllBytes(Path.Combine(Folder,item.FileName),bytes);
+                File.WriteAllBytes(Path.Combine(Folder, item.FileName), bytes);
                 Saved.Add(item);
                 Write();
                 return item;
@@ -174,9 +246,100 @@ namespace Luminous
             }
         }
 
+        Scene ImportVideo(string source, string ext)
+        {
+            long limit = 512L * 1024 * 1024;
+            long size = new FileInfo(source).Length;
+            if (size <= 0 || size > limit) throw new InvalidDataException("请选择 512 MB 以内的视频文件（MP4 / MOV / WebM）。");
+            var item = new Scene { Name = Path.GetFileNameWithoutExtension(source),
+                FileName = Guid.NewGuid().ToString("N") + ext, Strength = 0 };
+            Directory.CreateDirectory(Folder);
+            try
+            {
+                File.Copy(source, Path.Combine(Folder, item.FileName), true);
+                Saved.Add(item);
+                Write();
+                return item;
+            }
+            catch
+            {
+                Saved.Remove(item);
+                DiscardUnused(item.FileName);
+                throw;
+            }
+        }
+
+        Scene ImportPackage(string source)
+        {
+            long maxTotal = 256L * 1024 * 1024;
+            string id = Guid.NewGuid().ToString("N");
+            string stage = Path.Combine(Path.GetTempPath(), "LuminousPkg_" + id);
+            string dest = Path.Combine(Folder, id);
+            Directory.CreateDirectory(stage);
+            try
+            {
+                long total = 0;
+                using (var archive = ZipFile.OpenRead(source))
+                {
+                    string stageFull = Path.GetFullPath(stage);
+                    if (!stageFull.EndsWith("\\", StringComparison.Ordinal)) stageFull += "\\";
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name)) continue;
+                        total += entry.Length;
+                        if (total > maxTotal) throw new InvalidDataException("Web 场景包解压后不能超过 256 MB。");
+                        string outPath = Path.GetFullPath(Path.Combine(stage, entry.FullName));
+                        if (!outPath.StartsWith(stageFull, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("ZIP 场景包包含不安全的路径。");
+                        Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+                        entry.ExtractToFile(outPath, true);
+                    }
+                }
+                string contentRoot = stage;
+                if (!File.Exists(Path.Combine(contentRoot, "index.html")))
+                {
+                    var subdirs = new List<string>();
+                    foreach (var d in Directory.GetDirectories(stage))
+                        if (!Path.GetFileName(d).Equals("__MACOSX", StringComparison.OrdinalIgnoreCase)) subdirs.Add(d);
+                    if (subdirs.Count == 1 && File.Exists(Path.Combine(subdirs[0], "index.html")))
+                        contentRoot = subdirs[0];
+                }
+                if (!File.Exists(Path.Combine(contentRoot, "index.html")))
+                    throw new InvalidDataException("ZIP 场景包根目录必须包含 index.html。");
+
+                Directory.CreateDirectory(Folder);
+                CopyDirectory(contentRoot, dest);
+                var item = new Scene { Name = Path.GetFileNameWithoutExtension(source),
+                    FileName = id + "/index.html", Strength = 0 };
+                Saved.Add(item);
+                try { Write(); return item; }
+                catch
+                {
+                    Saved.Remove(item);
+                    DiscardUnused(item.FileName);
+                    throw;
+                }
+            }
+            finally
+            {
+                try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch (Exception) { }
+            }
+        }
+
+        static void CopyDirectory(string sourceDir, string destDir)
+        {
+            Directory.CreateDirectory(destDir);
+            foreach (var file in Directory.GetFiles(sourceDir))
+                File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
+            foreach (var dir in Directory.GetDirectories(sourceDir))
+                CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+        }
+
         public Scene Import(string source)
         {
             string ext = Path.GetExtension(source).ToLowerInvariant();
+            if (ext == ".zip") return ImportPackage(source);
+            if (ext == ".mp4" || ext == ".mov" || ext == ".webm") return ImportVideo(source, ext);
             if (ext == ".htm" || ext == ".html") return ImportPage(source);
             BitmapSource image;
             using (var stream = File.OpenRead(source)) image = Images.Decode(stream, 3840);
@@ -286,8 +449,13 @@ namespace Luminous
             bool fpsChanged = renderPrefs.SafeFps() != prefs.SafeFps();
             renderPrefs = prefs.Copy();
             if (page != null) page.SetQuality(renderPrefs.SafeFps(), renderPrefs.QualityScale());
-            if (fpsChanged && scene != null && !scene.Web && effect >= 0 && ActualHeight >= 1)
+            if (fpsChanged && scene != null && !scene.Dynamic && effect >= 0 && ActualHeight >= 1)
                 Rebuild(false);
+        }
+
+        public void SetSceneProps(List<SceneProp> props)
+        {
+            if (page != null) page.SetProps(props);
         }
 
         public void Render(Scene scene, BitmapSource image)
@@ -295,7 +463,7 @@ namespace Luminous
             bool changed = this.scene == null || this.scene.FileName != scene.FileName;
             bool relight = changed || image != null || !SameLights(scene);
             Configure(scene);
-            if (image != null) photo.Source = scene.Web ? null : image;
+            if (image != null) photo.Source = scene.Dynamic ? null : image;
             shade.Opacity = 1 - scene.Light / 100.0;
             particles.Opacity = scene.Strength / 100.0;
             speed = scene.Speed;

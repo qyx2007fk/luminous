@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PayloadRoot = Split-Path -Parent $ScriptDir
 $VersionFile = Join-Path $PayloadRoot 'VERSION'
-$AppVersion = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { '2.8.1' }
+$AppVersion = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { '3.0' }
 $DefaultInstallDir = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'Luminous'
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     $InstallDir = $DefaultInstallDir
@@ -128,6 +128,8 @@ function Invoke-BuildAndInstall {
         $flags.Add('/reference:Windows\WebView2\Microsoft.Web.WebView2.Wpf.dll')
         $flags.Add('/reference:System.Windows.Forms.dll')
         $flags.Add('/reference:System.Drawing.dll')
+        $flags.Add('/reference:System.IO.Compression.dll')
+        $flags.Add('/reference:System.IO.Compression.FileSystem.dll')
         foreach ($lib in @('WindowsBase', 'PresentationFramework', 'PresentationCore')) {
             $flags.Add("/reference:$framework\WPF\$lib.dll")
         }
@@ -359,7 +361,7 @@ $xaml = @"
             <StackPanel>
                 <TextBlock Text="版本亮点" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,0,0,6"/>
                 <TextBlock TextWrapping="Wrap" Foreground="#DCE3EE" LineHeight="20" FontSize="12.5"
-                           Text="• 精选 6 套高精细度动态 HTML 壁纸，默认关闭鼠标跟随，沉浸流畅无闪烁&#x0a;• 全新「设置」面板：自由调节 30 / 60 / 120 FPS、4 档渲染画质与节能策略&#x0a;• 修复 Windows 11 26H2 下应用壁纸时出现「参数错误。」的问题，兼容 Windows 10 / Windows 11 24H2+ 桌面层，支持本地图片与 HTML 动效导入"/>
+                           Text="• 全新零拷贝离线架构：支持 4K60 视频壁纸（MP4/MOV/WebM）与多文件 Web 场景包（ZIP）&#x0a;• 动态「场景」面板：实时切换极简时钟、电影调色与暗角聚焦，并自动渲染场景自定义参数&#x0a;• 新增全屏游戏/应用自动 0 占用暂停与开机后台静默自启动，兼容 Windows 10 / Windows 11 26H2 桌面层"/>
             </StackPanel>
         </Border>
 

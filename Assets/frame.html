@@ -1,41 +1,183 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src about: blob:; child-src about: blob:; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'unsafe-inline' blob: data:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob: data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src luminous-scene: https://luminous.scene about: blob:; child-src luminous-scene: https://luminous.scene about: blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src luminous-scene: https://luminous.scene data: blob:; connect-src luminous-scene: https://luminous.scene data: blob:; object-src 'none'; base-uri 'none'; form-action 'none';">
 <meta http-equiv="x-dns-prefetch-control" content="off">
 <style>
-html,body,iframe{margin:0;border:0;width:100%;height:100%;overflow:hidden;background:transparent;display:block}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
+#stage{position:fixed;inset:0;width:100%;height:100%;transition:filter .35s ease}
+iframe{margin:0;border:0;width:100%;height:100%;overflow:hidden;background:transparent;display:block}
+#vig{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .35s ease;background:radial-gradient(ellipse at 50% 48%,rgba(0,0,0,0) 46%,rgba(4,7,14,.78) 100%)}
+#clock{position:fixed;left:50%;top:16%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .35s ease,transform .35s ease;user-select:none;color:rgba(255,255,255,.94);text-shadow:0 8px 34px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.28)}
+#clock.show{opacity:1}
+#clock .hm{font-size:clamp(46px,8.2vw,124px);font-weight:200;letter-spacing:.04em;line-height:1;font-variant-numeric:tabular-nums}
+#clock .dt{margin-top:10px;font-size:clamp(12px,1.35vw,19px);font-weight:400;letter-spacing:.18em;color:rgba(242,247,255,.82)}
 </style>
-<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="本地壁纸"></iframe>
+<div id="stage"><iframe sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" title="本地壁纸"></iframe></div>
+<div id="vig"></div>
+<div id="clock"><div class="hm" id="hm">00:00</div><div class="dt" id="dt"></div></div>
 <script>
+const stage = document.getElementById('stage');
 const frame = document.querySelector('iframe');
+const vig = document.getElementById('vig');
+const clockEl = document.getElementById('clock');
+const hmEl = document.getElementById('hm');
+const dtEl = document.getElementById('dt');
+
+const DEFAULT_SCHEMA = [
+  { id: '_clock', label: '极简时钟', type: 'toggle', default: '0' },
+  { id: '_mood', label: '电影调色', type: 'select', options: ['原色', '暖金', '青橙', '冷雾', '暗夜'], default: '0' },
+  { id: '_vignette', label: '暗角聚焦', type: 'slider', min: 0, max: 100, default: '0' }
+];
+const MOOD_FILTERS = [
+  'none',
+  'sepia(.16) saturate(1.16) contrast(1.04) brightness(1.02)',
+  'contrast(1.10) saturate(1.14) hue-rotate(-8deg)',
+  'saturate(.82) contrast(1.03) hue-rotate(14deg) brightness(.98)',
+  'brightness(.84) contrast(1.14) saturate(.92)'
+];
+
 const currentConfig = { speed: 1, fps: 60, quality: 1.5 };
+let currentProps = {};
 let currentPaused = false;
-frame.addEventListener('load', () => {
-    try {
-        frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*');
-        frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*');
-    } catch (_) {}
+let schemaReported = false;
+let schemaTimer = 0;
+let clockTimer = 0;
+
+function postNative(payload) {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.luminous) {
+      window.webkit.messageHandlers.luminous.postMessage(payload);
+    }
+  } catch (_) {}
+  try {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(JSON.stringify(payload));
+    }
+  } catch (_) {}
+}
+
+function sanitizeControls(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 8; i++) {
+    const c = list[i];
+    if (!c || typeof c.id !== 'string' || typeof c.label !== 'string') continue;
+    const t = c.type === 'toggle' || c.type === 'slider' || c.type === 'select' ? c.type : 'toggle';
+    const item = {
+      id: c.id.slice(0, 32),
+      label: c.label.slice(0, 24),
+      type: t,
+      default: String(c.default != null ? c.default : '0')
+    };
+    if (t === 'slider') {
+      item.min = typeof c.min === 'number' ? Math.round(c.min) : 0;
+      item.max = typeof c.max === 'number' ? Math.round(c.max) : 100;
+    }
+    if (t === 'select' && Array.isArray(c.options)) {
+      item.options = c.options.slice(0, 6).map(x => String(x).slice(0, 14));
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function updateClock() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  hmEl.textContent = hh + ':' + mm;
+  const days = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  dtEl.textContent = (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日  ·  ' + days[now.getDay()];
+}
+
+function applyOverlayProps() {
+  const showClock = currentProps._clock === '1' || currentProps._clock === 'true';
+  clockEl.classList.toggle('show', showClock);
+  if (showClock && !currentPaused) {
+    updateClock();
+    if (!clockTimer) clockTimer = setInterval(updateClock, 5000);
+  } else if (clockTimer) {
+    clearInterval(clockTimer);
+    clockTimer = 0;
+  }
+  const moodIdx = Math.max(0, Math.min(MOOD_FILTERS.length - 1, parseInt(currentProps._mood || '0', 10) || 0));
+  stage.style.filter = MOOD_FILTERS[moodIdx];
+  const v = Math.max(0, Math.min(100, parseInt(currentProps._vignette || '0', 10) || 0));
+  vig.style.opacity = (v / 100).toFixed(3);
+}
+
+window.addEventListener('message', e => {
+  if (e.source !== frame.contentWindow) return;
+  const d = e.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'luminous:schema') {
+    schemaReported = true;
+    if (schemaTimer) { clearTimeout(schemaTimer); schemaTimer = 0; }
+    const controls = sanitizeControls(d.controls);
+    postNative({ type: 'schema', interactive: !!d.interactive, controls: controls.length ? controls : DEFAULT_SCHEMA });
+  }
 });
+
+frame.addEventListener('load', () => {
+  try {
+    frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*');
+    frame.contentWindow.postMessage({ type: 'luminous:props', values: currentProps }, '*');
+    frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*');
+  } catch (_) {}
+  if (schemaTimer) clearTimeout(schemaTimer);
+  schemaTimer = setTimeout(() => {
+    if (!schemaReported) {
+      postNative({ type: 'schema', interactive: false, controls: DEFAULT_SCHEMA });
+    }
+  }, 180);
+});
+
+function loadSceneUrl(url) {
+  schemaReported = false;
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  frame.removeAttribute('srcdoc');
+  frame.src = url;
+}
+
 function wallpaper(base64) {
-    const raw = atob(base64);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    frame.srcdoc = new TextDecoder('utf-8').decode(bytes);
+  schemaReported = false;
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.removeAttribute('src');
+  const raw = atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  frame.srcdoc = new TextDecoder('utf-8').decode(bytes);
 }
+
 function luminousPointer(x, y, active, down) {
-    if (!frame.contentWindow) return;
-    try { frame.contentWindow.postMessage({ type: 'luminous:pointer', x, y, active: !!active, down: !!down }, '*'); } catch (_) {}
+  if (!frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ type: 'luminous:pointer', x, y, active: !!active, down: !!down }, '*'); } catch (_) {}
 }
+
 function luminousConfig(speed, fps, quality) {
-    if (typeof speed === 'number') currentConfig.speed = speed;
-    if (typeof fps === 'number') currentConfig.fps = fps;
-    if (typeof quality === 'number') currentConfig.quality = quality;
-    if (!frame.contentWindow) return;
-    try { frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*'); } catch (_) {}
+  if (typeof speed === 'number') currentConfig.speed = speed;
+  if (typeof fps === 'number') currentConfig.fps = fps;
+  if (typeof quality === 'number') currentConfig.quality = quality;
+  if (!frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*'); } catch (_) {}
 }
+
+function luminousProps(input) {
+  let obj = input;
+  if (typeof input === 'string') {
+    try { obj = JSON.parse(input); } catch (_) { obj = {}; }
+  }
+  currentProps = (obj && typeof obj === 'object') ? obj : {};
+  applyOverlayProps();
+  if (!frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ type: 'luminous:props', values: currentProps }, '*'); } catch (_) {}
+}
+
 function luminousPause(paused) {
-    currentPaused = !!paused;
-    if (!frame.contentWindow) return;
-    try { frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*'); } catch (_) {}
+  currentPaused = !!paused;
+  applyOverlayProps();
+  if (!frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*'); } catch (_) {}
 }
 </script>

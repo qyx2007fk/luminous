@@ -29,20 +29,26 @@ namespace Luminous
         PointLight CurrentLight { get { return draft.Points.Count > 0 ? draft.Points[pins.Selected] : null; } }
         static readonly Brush Mint = new SolidColorBrush(Color.FromRgb(117, 232, 204));
         static readonly Brush Gray = new SolidColorBrush(Color.FromRgb(40, 46, 59));
+        static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(166, 179, 199));
+        static readonly Brush CardBg = new SolidColorBrush(Color.FromRgb(28, 34, 46));
         readonly List<Scene> builtins = Images.Builtins;
         readonly List<Border> tiles = new List<Border>();
+        readonly List<Desktop> retiring = new List<Desktop>();
         readonly Grid root;
         readonly Wallpaper preview = new Wallpaper();
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         readonly Forms.ToolStripMenuItem toggle = new Forms.ToolStripMenuItem();
         readonly DispatcherTimer reconnect = new DispatcherTimer();
         readonly int taskbarCreated = Desktop.RegisterWindowMessage("TaskbarCreated");
+        readonly bool backgroundLaunch;
+        FullscreenMonitor fullscreenMonitor;
+        SceneSchema currentSchema = SceneSchema.UniversalDefault();
         IntPtr power;
         Store store;
         Desktop desktop = new Desktop();
         SettingsDialog settingsWindow;
         Scene selected, draft;
-        bool changing, locked, asleep, screenOff, exiting;
+        bool changing, locked, asleep, screenOff, fullscreenBusy, exiting;
         int attempts;
 
         T Get<T>(string name) where T : FrameworkElement
@@ -61,10 +67,16 @@ namespace Luminous
             Get<Button>(name).Click += (o, e) => Run(action);
         }
 
-        public Editor()
+        public Editor(bool backgroundLaunch = false)
         {
+            this.backgroundLaunch = backgroundLaunch;
             store = Store.Read();
+            store.Settings.LaunchAtLogin = LaunchAtLogin.IsEnabled();
             preview.ApplyPreferences(store.Settings);
+            preview.OnSchema = schema => Dispatcher.BeginInvoke(new Action(() => {
+                currentSchema = schema ?? new SceneSchema();
+                RebuildSchemaPanel();
+            }));
             Title = "Luminous · 流光壁纸";
             Icon = Images.Resource("icon.png", 64);
             Background = new SolidColorBrush(Color.FromRgb(15, 19, 27));
@@ -88,7 +100,7 @@ namespace Luminous
                     host.Clip = new RectangleGeometry(new Rect(0, 0, host.ActualWidth, host.ActualHeight), 12, 12);
                 if (draft != null) pins.Show(draft, preview.ImageSource);
             };
-            foreach (string title in new[] {"动效","鼠标","光照"})
+            foreach (string title in new[] { "场景", "动效", "鼠标", "光照" })
             {
                 var tabs = Get<UniformGrid>("Tabs");
                 var b = new Button { Content = title, Tag = tabs.Children.Count, Margin = new Thickness(4,0,4,0) };
@@ -110,9 +122,24 @@ namespace Luminous
                 .FirstOrDefault(s => s.FileName == active.FileName && s.Name == active.Name);
             Select(builtins[0]);
             if (active != null) Run(() => Select(current ?? builtins[0], active));
+            if (backgroundLaunch && active != null && store.Settings.RestoreOnLaunch)
+            {
+                ShowInTaskbar = false;
+                Opacity = 0;
+            }
+            fullscreenMonitor = new FullscreenMonitor(busy => {
+                fullscreenBusy = busy;
+                Refresh();
+            });
             SourceInitialized += (o, e) => Listen();
             Loaded += (o, e) => {
                 if (active != null && store.Settings.RestoreOnLaunch) Run(() => Mount(active));
+                if (backgroundLaunch && active != null && store.Settings.RestoreOnLaunch)
+                {
+                    Hide();
+                    Opacity = 1;
+                    ShowInTaskbar = true;
+                }
                 Refresh();
             };
             Closing += (o, e) => {
@@ -144,6 +171,8 @@ namespace Luminous
 
         void Reveal()
         {
+            Opacity = 1;
+            ShowInTaskbar = true;
             Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
@@ -166,8 +195,9 @@ namespace Luminous
                 caption.Children.Add(new TextBlock { Text = item.Name, FontSize = 13,
                     Margin = new Thickness(0, 0, 42, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 bool isBuiltin = builtins.Contains(item);
-                caption.Children.Add(new TextBlock { Text = item.Web ? (isBuiltin ? "动态" : "HTML") : Effects[item.Effect], FontSize = 12,
-                    Foreground = item.Web ? Mint : Brushes.LightSteelBlue, HorizontalAlignment = HorizontalAlignment.Right });
+                string badge = item.Video ? "视频" : item.Package ? "场景包" : item.Web ? (isBuiltin ? "动态" : "HTML") : Effects[item.Effect];
+                caption.Children.Add(new TextBlock { Text = badge, FontSize = 12,
+                    Foreground = item.Dynamic ? Mint : Brushes.LightSteelBlue, HorizontalAlignment = HorizontalAlignment.Right });
                 body.Children.Add(caption);
                 var button = new Button { Height = 142, Content = body, ToolTip = item.Name,
                     Background = new SolidColorBrush(Color.FromRgb(24, 28, 38)) };
@@ -186,6 +216,8 @@ namespace Luminous
             selected = item;
             draft = scene.Copy();
             pins.Selected = 0;
+            tab = draft.Dynamic ? 0 : 1;
+            currentSchema = draft.Dynamic ? SceneSchema.UniversalDefault() : new SceneSchema();
             Get<TextBlock>("Title").Text = draft.Name;
             Get<Button>("Delete").Visibility = builtins.Contains(selected) ? Visibility.Hidden : Visibility.Visible;
             foreach (var tile in tiles)
@@ -197,27 +229,203 @@ namespace Luminous
             Tools();
         }
 
+        void RebuildSchemaPanel()
+        {
+            var panel = Get<StackPanel>("SchemaPanel");
+            panel.Children.Clear();
+            if (draft == null || !draft.Dynamic || currentSchema == null || currentSchema.Controls.Count == 0)
+            {
+                var card = new Border {
+                    Background = CardBg,
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(14, 12, 14, 12),
+                    Margin = new Thickness(0, 4, 0, 0)
+                };
+                var info = new StackPanel();
+                info.Children.Add(new TextBlock {
+                    Text = "静态图片壁纸",
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Mint
+                });
+                info.Children.Add(new TextBlock {
+                    Text = "请切换到「动效」「鼠标」「光照」标签调整粒子、轨迹与光源效果；导入视频或 Web 动态场景后，可在此处实时调节时钟、电影调色及场景专属参数。",
+                    FontSize = 12,
+                    Foreground = Muted,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 18,
+                    Margin = new Thickness(0, 6, 0, 0)
+                });
+                card.Child = info;
+                panel.Children.Add(card);
+                return;
+            }
+
+            foreach (var ctrl in currentSchema.Controls)
+            {
+                var c = ctrl;
+                string currentVal = draft.GetProp(c.Id, c.DefaultValue ?? "0");
+
+                if (c.Type == "toggle")
+                {
+                    var row = new Grid { Margin = new Thickness(0, 4, 0, 6) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+                    row.Children.Add(new TextBlock {
+                        Text = c.Label,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = Muted,
+                        FontSize = 13
+                    });
+                    bool on = currentVal == "1" || string.Equals(currentVal, "true", StringComparison.OrdinalIgnoreCase);
+                    var btn = new Button {
+                        Content = on ? "已开启" : "已关闭",
+                        Height = 30,
+                        FontSize = 12,
+                        Background = on ? Mint : Gray,
+                        Foreground = on ? Brushes.Black : Brushes.White
+                    };
+                    Grid.SetColumn(btn, 1);
+                    btn.Click += (o, e) => {
+                        bool isOn = draft.GetProp(c.Id, c.DefaultValue ?? "0") == "1";
+                        string nextVal = isOn ? "0" : "1";
+                        draft.SetProp(c.Id, nextVal);
+                        btn.Content = !isOn ? "已开启" : "已关闭";
+                        btn.Background = !isOn ? Mint : Gray;
+                        btn.Foreground = !isOn ? Brushes.Black : Brushes.White;
+                        preview.SetSceneProps(draft.Props);
+                    };
+                    row.Children.Add(btn);
+                    panel.Children.Add(row);
+                }
+                else if (c.Type == "select")
+                {
+                    var row = new Grid { Margin = new Thickness(0, 4, 0, 6) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.Children.Add(new TextBlock {
+                        Text = c.Label,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = Muted,
+                        FontSize = 13
+                    });
+                    var opts = c.Options != null && c.Options.Count > 0 ? c.Options : new List<string>(new[] { "默认" });
+                    var grid = new UniformGrid { Rows = 1, Columns = opts.Count, Margin = new Thickness(-3, 0, -3, 0) };
+                    Grid.SetColumn(grid, 1);
+                    int activeIdx;
+                    if (!int.TryParse(currentVal, out activeIdx) || activeIdx < 0 || activeIdx >= opts.Count) activeIdx = 0;
+                    var groupButtons = new List<Button>();
+                    for (int i = 0; i < opts.Count; i++)
+                    {
+                        int idx = i;
+                        var b = new Button {
+                            Content = opts[i],
+                            Height = 30,
+                            FontSize = 12,
+                            Margin = new Thickness(3, 0, 3, 0),
+                            Background = idx == activeIdx ? Mint : Gray,
+                            Foreground = idx == activeIdx ? Brushes.Black : Brushes.White
+                        };
+                        b.Click += (o, e) => {
+                            draft.SetProp(c.Id, idx.ToString());
+                            for (int k = 0; k < groupButtons.Count; k++)
+                            {
+                                groupButtons[k].Background = k == idx ? Mint : Gray;
+                                groupButtons[k].Foreground = k == idx ? Brushes.Black : Brushes.White;
+                            }
+                            preview.SetSceneProps(draft.Props);
+                        };
+                        groupButtons.Add(b);
+                        grid.Children.Add(b);
+                    }
+                    row.Children.Add(grid);
+                    panel.Children.Add(row);
+                }
+                else if (c.Type == "slider")
+                {
+                    var row = new Grid { Margin = new Thickness(0, 4, 0, 6) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+                    row.Children.Add(new TextBlock {
+                        Text = c.Label,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = Muted,
+                        FontSize = 13
+                    });
+                    int minV = c.Min;
+                    int maxV = c.Max > c.Min ? c.Max : c.Min + 100;
+                    int val;
+                    if (!int.TryParse(currentVal, out val)) val = minV;
+                    if (val < minV) val = minV;
+                    if (val > maxV) val = maxV;
+                    var valueText = new TextBlock {
+                        Text = val + "%",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextAlignment = TextAlignment.Right,
+                        FontSize = 13
+                    };
+                    Grid.SetColumn(valueText, 2);
+                    var slider = new Slider {
+                        Minimum = minV,
+                        Maximum = maxV,
+                        TickFrequency = 1,
+                        Value = val,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(slider, 1);
+                    slider.ValueChanged += (o, e) => {
+                        int v = (int)Math.Round(slider.Value);
+                        valueText.Text = v + "%";
+                        draft.SetProp(c.Id, v.ToString());
+                        preview.SetSceneProps(draft.Props);
+                    };
+                    row.Children.Add(slider);
+                    row.Children.Add(valueText);
+                    panel.Children.Add(row);
+                }
+            }
+        }
+
         void Tools()
         {
             changing = true;
-            pins.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
-            preview.EditingLights = tab == 2;
+            var schemaScroll = Get<ScrollViewer>("SchemaScroll");
+            var buttons = Get<UniformGrid>("Effects");
+            var bars = Get<Grid>("Bars");
+            if (tab == 0)
+            {
+                pins.Visibility = Visibility.Collapsed;
+                preview.EditingLights = false;
+                schemaScroll.Visibility = Visibility.Visible;
+                buttons.Visibility = Visibility.Collapsed;
+                bars.Visibility = Visibility.Collapsed;
+                RebuildSchemaPanel();
+                changing = false;
+                Highlight();
+                return;
+            }
+            int sub = tab - 1;
+            schemaScroll.Visibility = Visibility.Collapsed;
+            buttons.Visibility = Visibility.Visible;
+            bars.Visibility = Visibility.Visible;
+            pins.Visibility = sub == 2 ? Visibility.Visible : Visibility.Collapsed;
+            preview.EditingLights = sub == 2;
             pins.Show(draft,preview.ImageSource);
             var light = CurrentLight ?? new PointLight();
-            var buttons = Get<UniformGrid>("Effects");
             buttons.Children.Clear();
-            buttons.Columns = tab == 0 ? 6 : 5;
-            buttons.Rows = tab == 0 ? 2 : 1;
-            buttons.Height = tab == 0 ? 72 : 36;
-            foreach (string title in Options[tab])
+            buttons.Columns = sub == 0 ? 6 : 5;
+            buttons.Rows = sub == 0 ? 2 : 1;
+            buttons.Height = sub == 0 ? 72 : 36;
+            foreach (string title in Options[sub])
             {
                 var b = new Button { Content = title, Tag = buttons.Children.Count,
                     Height = 30, Margin = new Thickness(4,3,4,3) };
-                b.IsEnabled = tab != 2 || (int)b.Tag != 0 || CurrentLight != null;
+                b.IsEnabled = sub != 2 || (int)b.Tag != 0 || CurrentLight != null;
                 b.Click += (o,e) => {
-                    if (tab == 0) draft.Effect = (int)b.Tag;
-                    if (tab == 1) draft.Trail = (int)b.Tag;
-                    if (tab == 2)
+                    if (sub == 0) draft.Effect = (int)b.Tag;
+                    if (sub == 1) draft.Trail = (int)b.Tag;
+                    if (sub == 2)
                     {
                         int tone = (int)b.Tag;
                         if (tone == 0) draft.Points.RemoveAt(pins.Selected);
@@ -230,48 +438,54 @@ namespace Luminous
                 };
                 buttons.Children.Add(b);
             }
-            var bars = Get<Grid>("Bars");
-            bars.Height = tab == 0 ? 72 : 108;
-            bars.RowDefinitions[2].Height = tab == 0 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            bars.Height = sub == 0 ? 72 : 108;
+            bars.RowDefinitions[2].Height = sub == 0 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             foreach (UIElement element in bars.Children)
-                if (Grid.GetRow(element) == 2) element.Visibility = tab == 0 ? Visibility.Collapsed : Visibility.Visible;
-            for (int i=0; i<3; i++) Get<TextBlock>("Label"+i).Text = Captions[tab][i];
+                if (Grid.GetRow(element) == 2) element.Visibility = sub == 0 ? Visibility.Collapsed : Visibility.Visible;
+            for (int i=0; i<3; i++) Get<TextBlock>("Label"+i).Text = Captions[sub][i];
             var first = Get<Slider>("Speed");
             var last = Get<Slider>("Light");
-            first.IsEnabled = Get<Slider>("Strength").IsEnabled = tab != 2 || CurrentLight != null;
-            first.Maximum = tab == 0 ? 200 : 100;
-            first.Minimum = tab == 0 ? 25 : 0;
-            last.Minimum = tab == 2 ? 15 : 0;
-            first.Value = new[] {draft.Speed, draft.TrailSize, light.Power}[tab];
-            Get<Slider>("Strength").Value = new[] {draft.Strength, draft.Length, light.Reach}[tab];
-            last.Value = tab == 1 ? draft.Depth : draft.Light;
+            first.IsEnabled = Get<Slider>("Strength").IsEnabled = sub != 2 || CurrentLight != null;
+            first.Maximum = sub == 0 ? 200 : 100;
+            first.Minimum = sub == 0 ? 25 : 0;
+            last.Minimum = sub == 2 ? 15 : 0;
+            first.Value = new[] {draft.Speed, draft.TrailSize, light.Power}[sub];
+            Get<Slider>("Strength").Value = new[] {draft.Strength, draft.Length, light.Reach}[sub];
+            last.Value = sub == 1 ? draft.Depth : draft.Light;
             changing = false;
             Highlight();
         }
 
         void Highlight()
         {
+            foreach (Button b in Get<UniformGrid>("Tabs").Children)
+            {
+                bool active = (int)b.Tag == tab;
+                b.Background = active ? Mint : Gray;
+                b.Foreground = active ? Brushes.Black : Brushes.White;
+            }
+            if (tab == 0) return;
+            int sub = tab - 1;
             Get<TextBlock>("Rate").Text = Get<Slider>("Speed").Value + "%";
             Get<TextBlock>("Opacity").Text = Get<Slider>("Strength").Value + "%";
             Get<TextBlock>("Brightness").Text = Get<Slider>("Light").Value + "%";
-            int selectedOption = new[] {draft.Effect, draft.Trail, CurrentLight == null ? -1 : CurrentLight.Tone}[tab];
-            foreach (string group in new[] {"Tabs", "Effects"})
+            int selectedOption = new[] {draft.Effect, draft.Trail, CurrentLight == null ? -1 : CurrentLight.Tone}[sub];
+            foreach (Button b in Get<UniformGrid>("Effects").Children)
             {
-                foreach (Button b in Get<UniformGrid>(group).Children)
-                {
-                    bool active = (int)b.Tag == (group == "Tabs" ? tab : selectedOption);
-                    b.Background = active ? Mint : Gray;
-                    b.Foreground = active ? Brushes.Black : Brushes.White;
-                }
+                bool active = (int)b.Tag == selectedOption;
+                b.Background = active ? Mint : Gray;
+                b.Foreground = active ? Brushes.Black : Brushes.White;
             }
         }
 
         void Adjust()
         {
+            if (tab == 0) return;
+            int sub = tab - 1;
             int a = (int)Get<Slider>("Speed").Value;
             int b = (int)Get<Slider>("Strength").Value;
             int c = (int)Get<Slider>("Light").Value;
-            switch (tab)
+            switch (sub)
             {
                 case 0: draft.Speed = a; draft.Strength = b; break;
                 case 1: draft.TrailSize = a; draft.Length = b; draft.Depth = c; break;
@@ -286,7 +500,10 @@ namespace Luminous
 
         void Import()
         {
-            var picker = new OpenFileDialog { Title = "图片或自包含 HTML（最大 8 MB，支持 CSS / Canvas / WebGL 动效）", Filter = "本地壁纸|*.jpg;*.jpeg;*.png;*.html;*.htm" };
+            var picker = new OpenFileDialog {
+                Title = "导入本地壁纸（视频 MP4/MOV/WebM、Web 场景包 ZIP、HTML 或图片）",
+                Filter = "所有支持的壁纸|*.jpg;*.jpeg;*.png;*.mp4;*.mov;*.webm;*.html;*.htm;*.zip|视频壁纸 (4K60)|*.mp4;*.mov;*.webm|HTML / Web 场景包|*.html;*.htm;*.zip|静态图片|*.jpg;*.jpeg;*.png"
+            };
             if (picker.ShowDialog(this) != true) return;
             var item = store.Import(picker.FileName);
             BuildCards();
@@ -342,13 +559,31 @@ namespace Luminous
 
         void Mount(Scene scene)
         {
+            var oldDesktop = desktop;
             var next = new Desktop();
             next.Mount(scene, scene.Picture(3840), store.Settings);
             try { ChangeActive(scene, store.Paused); }
             catch { next.Dispose(); throw; }
-            desktop.Dispose();
             desktop = next;
             Refresh();
+            if (oldDesktop != null)
+            {
+                if (oldDesktop.Attached && scene.Dynamic)
+                {
+                    retiring.Add(oldDesktop);
+                    var cleanup = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+                    cleanup.Tick += (o, e) => {
+                        cleanup.Stop();
+                        retiring.Remove(oldDesktop);
+                        oldDesktop.Dispose();
+                    };
+                    cleanup.Start();
+                }
+                else
+                {
+                    oldDesktop.Dispose();
+                }
+            }
         }
 
         void OpenSettings()
@@ -369,9 +604,11 @@ namespace Luminous
         void ApplySettings(Preferences next)
         {
             var previous = store.Settings;
+            bool launchChanged = previous.LaunchAtLogin != next.LaunchAtLogin;
             store.Settings = next.Copy();
             try { store.Write(); }
             catch { store.Settings = previous; throw; }
+            if (launchChanged) LaunchAtLogin.SetEnabled(store.Settings.LaunchAtLogin);
             preview.ApplyPreferences(store.Settings);
             desktop.ApplyPreferences(store.Settings);
             Refresh();
@@ -410,14 +647,15 @@ namespace Luminous
             bool onBattery = powerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline;
             float battery = powerStatus.BatteryLifePercent;
             bool lowPower = store.Settings.PauseOnLowPower && onBattery && battery >= 0f && battery <= 0.20f;
+            bool focusPause = store.Settings.PauseOnFullscreen && fullscreenBusy;
             bool suspended = screenOff || locked || asleep || lowPower;
             bool hidePreview = store.Settings.PausePreviewHidden && (!IsVisible || WindowState == WindowState.Minimized);
             preview.Pause(suspended || hidePreview);
-            desktop.Pause(suspended || store.Paused);
+            desktop.Pause(suspended || focusPause || store.Paused);
             var button = Get<Button>("Toggle");
             toggle.Enabled = button.IsEnabled = desktop.Attached;
             button.Content = toggle.Text = store.Paused ? "继续播放" : "暂停播放";
-            string mode = store.Paused ? "已暂停" : suspended ? "节能暂停" : "桌面";
+            string mode = store.Paused ? "已暂停" : focusPause ? "专注暂停" : suspended ? "节能暂停" : "桌面";
             Get<TextBlock>("Status").Text = store.Active == null ? "当前使用系统壁纸"
                 : desktop.Attached ? mode + "  ·  " + store.Active.Name : "桌面未连接，请重新应用";
         }
@@ -473,9 +711,12 @@ namespace Luminous
         protected override void OnClosed(EventArgs e)
         {
             reconnect.Stop();
+            if (fullscreenMonitor != null) fullscreenMonitor.Dispose();
             if (settingsWindow != null) settingsWindow.Close();
             SystemEvents.SessionSwitch -= SessionChanged;
             if (power != IntPtr.Zero) Desktop.UnregisterPowerSettingNotification(power);
+            foreach (var old in retiring) old.Dispose();
+            retiring.Clear();
             desktop.Dispose();
             preview.Dispose();
             tray.Dispose();
@@ -483,16 +724,21 @@ namespace Luminous
         }
 
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
+            bool background = args != null && args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
             bool first;
             using (var mutex = new Mutex(true, "Local\\LumaWallpaper", out first))
             {
-                if (!first) { MessageBox.Show("Luminous 正在运行，请双击系统托盘图标。"); return; }
+                if (!first)
+                {
+                    if (!background) MessageBox.Show("Luminous 正在运行，请双击系统托盘图标。");
+                    return;
+                }
                 try
                 {
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-                    app.Run(new Editor());
+                    app.Run(new Editor(background));
                 }
                 catch (Exception ex) { MessageBox.Show(ex.GetBaseException().Message, "Luminous"); }
             }

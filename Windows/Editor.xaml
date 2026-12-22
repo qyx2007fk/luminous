@@ -91,7 +91,7 @@
         <Grid>
             <Grid.RowDefinitions><RowDefinition Height="70"/><RowDefinition/></Grid.RowDefinitions>
             <TextBlock FontSize="22" FontWeight="Bold" Margin="24,0" VerticalAlignment="Center">壁纸库</TextBlock>
-            <Button Name="Import" Width="145" HorizontalAlignment="Right" Margin="0,0,26,0">＋ 图片 / HTML</Button>
+            <Button Name="Import" Width="145" HorizontalAlignment="Right" Margin="0,0,26,0">＋ 导入壁纸</Button>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="17,0,6,16">
                 <WrapPanel Name="Cards" HorizontalAlignment="Left"/>
             </ScrollViewer>
@@ -114,9 +114,13 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock VerticalAlignment="Center" Name="Title" FontSize="17" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
-                    <Button Name="Delete" Grid.Column="1" Width="55" Margin="0,0,16,0">删除</Button>
-                    <UniformGrid Name="Tabs" Grid.Column="2" Columns="3" Rows="1" Width="264" Margin="0,0,-4,0"/>
+                    <Button Name="Delete" Grid.Column="1" Width="55" Margin="0,0,10,0">删除</Button>
+                    <UniformGrid Name="Tabs" Grid.Column="2" Columns="4" Rows="1" Width="272" Margin="0,0,-4,0"/>
                 </Grid>
+                <ScrollViewer Name="SchemaScroll" Grid.Row="2" Grid.RowSpan="2" Height="148"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <StackPanel Name="SchemaPanel" Margin="0,2,4,2"/>
+                </ScrollViewer>
                 <UniformGrid Name="Effects" Grid.Row="2" Columns="6" Rows="2" Margin="-4,-4,-4,2" Height="72"/>
                 <Grid Name="Bars" Grid.Row="3" Height="72">
                     <Grid.ColumnDefinitions>

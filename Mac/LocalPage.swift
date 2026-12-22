@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 extension Library {
@@ -14,52 +15,285 @@ extension Library {
         return nil
     }
 
-    mutating func importHTML(_ source:URL) throws {
-        guard let size = try source.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= 8*1024*1024 else {
-            throw NSError(domain:"Luminous",code:1,userInfo:[NSLocalizedDescriptionKey:"HTML 文件不能超过 8 MB。"])
+    mutating func importHTML(_ source: URL) throws {
+        let limit = 64 * 1024 * 1024
+        guard let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else {
+            throw NSError(domain: "Luminous", code: 1, userInfo: [NSLocalizedDescriptionKey: "单文件 HTML 不能超过 64 MB。"])
         }
-        let raw = try Data(contentsOf:source,options:.mappedIfSafe)
-        guard !raw.isEmpty, raw.count <= 8*1024*1024,
-              let bytes = Self.decodeHTMLToUTF8(raw), bytes.count <= 8*1024*1024 else {
-            throw NSError(domain:"Luminous",code:1,userInfo:[NSLocalizedDescriptionKey:"请选择 8 MB 以内的单文件 HTML（支持 UTF-8 / UTF-16 / GBK）。"])
+        let raw = try Data(contentsOf: source, options: .mappedIfSafe)
+        guard !raw.isEmpty, raw.count <= limit,
+              let bytes = Self.decodeHTMLToUTF8(raw), bytes.count <= limit else {
+            throw NSError(domain: "Luminous", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法读取该 HTML 文件（支持 UTF-8 / UTF-16 / GBK）。"])
         }
-        let scene = Scene(name:source.deletingPathExtension().lastPathComponent,
-                          file:UUID().uuidString+".html",effect:0,strength:0)
-        try FileManager.default.createDirectory(at:library,withIntermediateDirectories:true)
+        let scene = Scene(name: source.deletingPathExtension().lastPathComponent,
+                          file: UUID().uuidString + ".html", effect: 0, strength: 0)
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         let destination = library.appendingPathComponent(scene.file)
-        try bytes.write(to:destination,options:.atomic)
+        try bytes.write(to: destination, options: .atomic)
         saved.append(scene)
         do { try write() } catch {
             saved.removeLast()
-            try? FileManager.default.removeItem(at:destination)
+            try? FileManager.default.removeItem(at: destination)
             throw error
+        }
+    }
+
+    mutating func importVideo(_ source: URL) throws {
+        let ext = source.pathExtension.lowercased()
+        guard ["mp4", "mov", "webm"].contains(ext) else {
+            throw NSError(domain: "Luminous", code: 2, userInfo: [NSLocalizedDescriptionKey: "仅支持 MP4 / MOV / WebM 视频格式。"])
+        }
+        let limit = 512 * 1024 * 1024
+        guard let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0, size <= limit else {
+            throw NSError(domain: "Luminous", code: 2, userInfo: [NSLocalizedDescriptionKey: "视频文件不能超过 512 MB。"])
+        }
+        let id = UUID().uuidString
+        let fileName = "\(id).\(ext)"
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let destination = library.appendingPathComponent(fileName)
+        try FileManager.default.copyItem(at: source, to: destination)
+        if ext == "mp4" || ext == "mov" {
+            let thumbURL = library.appendingPathComponent("\(id).thumb.jpg")
+            VideoLayerView.extractThumbnail(from: destination, to: thumbURL)
+        }
+        let scene = Scene(name: source.deletingPathExtension().lastPathComponent,
+                          file: fileName, effect: 0, strength: 0)
+        saved.append(scene)
+        do { try write() } catch {
+            saved.removeLast()
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.removeItem(at: library.appendingPathComponent("\(id).thumb.jpg"))
+            throw error
+        }
+    }
+
+    mutating func importPackage(_ source: URL) throws {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        let exists = fm.fileExists(atPath: source.path, isDirectory: &isDir)
+        guard exists else { throw CocoaError(.fileNoSuchFile) }
+
+        let stage = fm.temporaryDirectory.appendingPathComponent("LuminousPkg_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stage) }
+
+        let contentRoot: URL
+        if isDir.boolValue {
+            contentRoot = source
+        } else {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            proc.arguments = ["-qq", "-o", source.path, "-d", stage.path]
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else {
+                throw NSError(domain: "Luminous", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法解压该 ZIP 场景包。"])
+            }
+            contentRoot = Self.locatePackageRoot(in: stage) ?? stage
+        }
+
+        let indexURL = contentRoot.appendingPathComponent("index.html")
+        guard fm.fileExists(atPath: indexURL.path) else {
+            throw NSError(domain: "Luminous", code: 3, userInfo: [NSLocalizedDescriptionKey: "Web 场景包根目录必须包含 index.html。"])
+        }
+
+        // Validate total size <= 256 MB and reject symlinks pointing outside.
+        var totalSize = 0
+        let maxTotal = 256 * 1024 * 1024
+        let rootPath = contentRoot.standardizedFileURL.path
+        if let enumerator = fm.enumerator(at: contentRoot, includingPropertiesForKeys: [.fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey]) {
+            for case let fileURL as URL in enumerator {
+                let vals = try fileURL.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey])
+                if vals.isSymbolicLink == true {
+                    let resolved = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+                    guard resolved.hasPrefix(rootPath + "/") || resolved == rootPath else {
+                        throw NSError(domain: "Luminous", code: 3, userInfo: [NSLocalizedDescriptionKey: "场景包包含不安全的外部符号链接。"])
+                    }
+                }
+                if vals.isRegularFile == true {
+                    totalSize += vals.fileSize ?? 0
+                    if totalSize > maxTotal {
+                        throw NSError(domain: "Luminous", code: 3, userInfo: [NSLocalizedDescriptionKey: "Web 场景包总大小不能超过 256 MB。"])
+                    }
+                }
+            }
+        }
+
+        let id = UUID().uuidString
+        try fm.createDirectory(at: library, withIntermediateDirectories: true)
+        let destDir = library.appendingPathComponent(id, isDirectory: true)
+        try fm.copyItem(at: contentRoot, to: destDir)
+
+        let scene = Scene(name: source.deletingPathExtension().lastPathComponent,
+                          file: "\(id)/index.html", effect: 0, strength: 0)
+        saved.append(scene)
+        do { try write() } catch {
+            saved.removeLast()
+            try? fm.removeItem(at: destDir)
+            throw error
+        }
+    }
+
+    private static func locatePackageRoot(in dir: URL) -> URL? {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir.appendingPathComponent("index.html").path) { return dir }
+        guard let children = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+            return nil
+        }
+        let dirs = children.filter {
+            $0.lastPathComponent != "__MACOSX" && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        if dirs.count == 1 && fm.fileExists(atPath: dirs[0].appendingPathComponent("index.html").path) {
+            return dirs[0]
+        }
+        return nil
+    }
+}
+
+private final class WeakScriptProxy: NSObject, WKScriptMessageHandler {
+    weak var target: LocalPage?
+    init(_ target: LocalPage) { self.target = target }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.handleScriptMessage(message.body)
+    }
+}
+
+private final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
+    private let sceneRoot: URL
+    private let allowedSingleFile: String?
+
+    init(sceneRoot: URL, allowedSingleFile: String?) {
+        self.sceneRoot = sceneRoot.standardizedFileURL
+        self.allowedSingleFile = allowedSingleFile
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(CocoaError(.fileNoSuchFile))
+            return
+        }
+        let target: URL
+        if url.scheme == "luminous-host" {
+            let name = url.lastPathComponent
+            guard name == "frame.html" || name == "video.html" else {
+                urlSchemeTask.didFailWithError(CocoaError(.fileReadNoPermission))
+                return
+            }
+            target = assets.appendingPathComponent(name)
+        } else if url.scheme == "luminous-scene" {
+            let rawRel = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let rel = rawRel.isEmpty ? (allowedSingleFile ?? "index.html") : rawRel
+            if let only = allowedSingleFile, rel != only {
+                urlSchemeTask.didFailWithError(CocoaError(.fileReadNoPermission))
+                return
+            }
+            let candidate = sceneRoot.appendingPathComponent(rel).standardizedFileURL
+            let prefix = sceneRoot.path.hasSuffix("/") ? sceneRoot.path : sceneRoot.path + "/"
+            guard candidate.path.hasPrefix(prefix) else {
+                urlSchemeTask.didFailWithError(CocoaError(.fileReadNoPermission))
+                return
+            }
+            target = candidate
+        } else {
+            urlSchemeTask.didFailWithError(CocoaError(.fileReadNoPermission))
+            return
+        }
+
+        guard let data = try? Data(contentsOf: target, options: .mappedIfSafe) else {
+            urlSchemeTask.didFailWithError(CocoaError(.fileNoSuchFile))
+            return
+        }
+
+        let mime = Self.mimeType(for: target.pathExtension.lowercased())
+        var headers: [String: String] = [
+            "Content-Type": mime,
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+            "Access-Control-Allow-Origin": "*"
+        ]
+
+        // Handle HTTP Range header for seamless <video> streaming
+        if let rangeHeader = urlSchemeTask.request.value(forHTTPHeaderField: "Range"),
+           rangeHeader.hasPrefix("bytes="), !data.isEmpty {
+            let spec = rangeHeader.dropFirst(6).split(separator: ",", maxSplits: 1).first ?? ""
+            let parts = spec.split(separator: "-", omittingEmptySubsequences: false)
+            let total = data.count
+            let start = parts.first.flatMap { Int($0) } ?? 0
+            let requestedEnd = (parts.count > 1 && !parts[1].isEmpty) ? (Int(parts[1]) ?? (total - 1)) : (total - 1)
+            let clampedStart = max(0, min(total - 1, start))
+            let clampedEnd = max(clampedStart, min(total - 1, requestedEnd))
+            let slice = data.subdata(in: clampedStart..<(clampedEnd + 1))
+            headers["Content-Length"] = "\(slice.count)"
+            headers["Content-Range"] = "bytes \(clampedStart)-\(clampedEnd)/\(total)"
+            if let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers) {
+                urlSchemeTask.didReceive(response)
+                urlSchemeTask.didReceive(slice)
+                urlSchemeTask.didFinish()
+                return
+            }
+        }
+
+        headers["Content-Length"] = "\(data.count)"
+        if let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(data)
+            urlSchemeTask.didFinish()
+        } else {
+            urlSchemeTask.didFailWithError(CocoaError(.fileReadUnknown))
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "js", "mjs": return "application/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "json": return "application/json; charset=utf-8"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "woff2": return "font/woff2"
+        case "woff": return "font/woff"
+        case "ttf": return "font/ttf"
+        case "mp4": return "video/mp4"
+        case "webm": return "video/webm"
+        case "mov": return "video/quicktime"
+        case "wasm": return "application/wasm"
+        case "glsl", "vert", "frag", "txt": return "text/plain; charset=utf-8"
+        default: return "application/octet-stream"
         }
     }
 }
 
-// Imported documents run in a unique-origin sandbox, with no native bridge.
-// No file URL or access to the source folder is handed to WebKit.
+// Offline zero-copy WKWebView container supporting single HTML, multi-file web packages, and WebM video.
 final class LocalPage: NSView, WKNavigationDelegate {
-    private var browser:WKWebView?
-    private let file:String
+    private var browser: WKWebView?
+    private let file: String
+    private let videoMode: Bool
     private let still = NSView()
     private var paused = false
     private var ready = false
-    private var speed:Double = 1
-    private var fps:Int = 60
-    private var quality:Double = 1.5
+    private var speed: Double = 1
+    private var fps: Int = 60
+    private var quality: Double = 1.5
+    private var props = [String: String]()
     private var generation = 0
+    var onSchema: ((SceneSchema) -> Void)?
 
-    init(frame:CGRect,file:String) {
+    init(frame: CGRect, file: String, videoMode: Bool = false) {
         self.file = file
-        super.init(frame:frame)
+        self.videoMode = videoMode
+        super.init(frame: frame)
         wantsLayer = true
         still.frame = bounds
-        still.autoresizingMask = [.width,.height]
+        still.autoresizingMask = [.width, .height]
         still.wantsLayer = true
         still.layer?.masksToBounds = true
         still.layer?.contentsGravity = .resizeAspectFill
-        // Show the crisp aspect-fill poster frame immediately so switching/mounting never scales or flashes.
         if originals.contains(where: { $0.file == file }) {
             let thumb = "t" + (file as NSString).deletingPathExtension + ".jpg"
             if let cg = loadImage(assets.appendingPathComponent(thumb), 1280) {
@@ -70,42 +304,71 @@ final class LocalPage: NSView, WKNavigationDelegate {
         start()
     }
 
-    required init?(coder:NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError() }
+
     deinit {
         browser?.stopLoading()
         browser?.navigationDelegate = nil
+        browser?.configuration.userContentController.removeScriptMessageHandler(forName: "luminous")
     }
-    override func hitTest(_ point:NSPoint) -> NSView? { nil }
 
-    private func loadHTMLData() -> Data? {
-        guard file == (file as NSString).lastPathComponent else { return nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func resolveSceneLocation() -> (root: URL, singleFile: String?, entryRel: String)? {
         if originals.contains(where: { $0.file == file }) {
-            return try? Data(contentsOf: assets.appendingPathComponent(file))
+            return (assets, file, file)
         }
-        return try? Data(contentsOf: library.appendingPathComponent(file))
+        if file.hasSuffix("/index.html") {
+            let parts = file.split(separator: "/")
+            guard parts.count == 2, UUID(uuidString: String(parts[0])) != nil else { return nil }
+            let dir = library.appendingPathComponent(String(parts[0]), isDirectory: true)
+            return (dir, nil, "index.html")
+        }
+        guard file == (file as NSString).lastPathComponent else { return nil }
+        return (library, file, file)
     }
 
-    func sendPointer(x:Double, y:Double, active:Bool, down:Bool) {
+    func handleScriptMessage(_ body: Any) {
+        if let schema = SceneSchema.parse(from: body) {
+            DispatchQueue.main.async { [weak self] in
+                self?.onSchema?(schema)
+            }
+        }
+    }
+
+    func sendPointer(x: Double, y: Double, active: Bool, down: Bool) {
         guard ready, !paused, let web = browser else { return }
         let js = String(format: "luminousPointer(%.4f,%.4f,%d,%d)", x, y, active ? 1 : 0, down ? 1 : 0)
         web.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    func setSpeed(_ rate:Double) {
+    func setSpeed(_ rate: Double) {
         speed = rate
         pushConfig()
     }
 
-    func setQuality(fps:Int, quality:Double) {
+    func setQuality(fps: Int, quality: Double) {
         self.fps = fps
         self.quality = quality
         pushConfig()
+    }
+
+    func setProps(_ next: [String: String]) {
+        props = next
+        pushProps()
     }
 
     private func pushConfig() {
         guard ready, let web = browser else { return }
         let js = String(format: "luminousConfig(%.3f,%d,%.2f)", speed, fps, quality)
         web.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func pushProps() {
+        guard ready, let web = browser else { return }
+        guard let data = try? JSONSerialization.data(withJSONObject: props, options: []),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("luminousProps(\(json))", completionHandler: nil)
     }
 
     private func applyPauseToWeb() {
@@ -116,58 +379,70 @@ final class LocalPage: NSView, WKNavigationDelegate {
     private func start() {
         let version = generation
         ready = false
-        let rules = #"[{"trigger":{"url-filter":"^[a-z]+:\/\/"},"action":{"type":"block"}}]"#
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"LuminousLocal",encodedContentRuleList:rules) {
+        guard let loc = resolveSceneLocation() else { return }
+        // Block all external network schemes while allowing our offline custom schemes.
+        let rules = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp|file):\\/\\/"},"action":{"type":"block"}}]"#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "LuminousOfflineV3", encodedContentRuleList: rules) {
             [weak self] filter, _ in
-            guard let self, version == self.generation, self.browser == nil, let filter,
-                  let frame = try? String(contentsOf:assets.appendingPathComponent("frame.html"),encoding:.utf8)
-            else { return }
+            guard let self, version == self.generation, self.browser == nil, let filter else { return }
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
             config.mediaTypesRequiringUserActionForPlayback = .audio
             config.userContentController.add(filter)
-            let web = WKWebView(frame:self.bounds,configuration:config)
-            // Prevent WebKit's opaque white flash before the first frame paints.
+            config.userContentController.add(WeakScriptProxy(self), name: "luminous")
+            let handler = OfflineSchemeHandler(sceneRoot: loc.root, allowedSingleFile: loc.singleFile)
+            config.setURLSchemeHandler(handler, forURLScheme: "luminous-host")
+            config.setURLSchemeHandler(handler, forURLScheme: "luminous-scene")
+
+            let web = WKWebView(frame: self.bounds, configuration: config)
             web.setValue(false, forKey: "drawsBackground")
             web.alphaValue = 0
             web.navigationDelegate = self
-            web.autoresizingMask = [.width,.height]
+            web.autoresizingMask = [.width, .height]
             self.browser = web
             self.addSubview(web)
-            web.loadHTMLString(frame,baseURL:nil)
+
+            let hostPage = self.videoMode ? "luminous-host://app/video.html" : "luminous-host://app/frame.html"
+            if let hostURL = URL(string: hostPage) {
+                web.load(URLRequest(url: hostURL))
+            }
         }
     }
 
-    func webView(_ webView:WKWebView, decidePolicyFor action:WKNavigationAction,
-                 decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url?.absoluteString ?? ""
-        let ok = ["about:blank","about:srcdoc"].contains(url) || url.hasPrefix("blob:")
+        let ok = ["about:blank", "about:srcdoc"].contains(url)
+            || url.hasPrefix("blob:")
+            || url.hasPrefix("luminous-host://")
+            || url.hasPrefix("luminous-scene://")
         decisionHandler(ok ? .allow : .cancel)
     }
 
-    func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {
-        guard webView == browser, let data = loadHTMLData() else { return }
-        webView.evaluateJavaScript("wallpaper('\(data.base64EncodedString())')") { [weak self, weak webView] _, _ in
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView == browser, let loc = resolveSceneLocation() else { return }
+        let encoded = loc.entryRel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? loc.entryRel
+        let sceneURL = "luminous-scene://scene/\(encoded)"
+        let call = videoMode ? "loadVideoUrl('\(sceneURL)')" : "loadSceneUrl('\(sceneURL)')"
+        webView.evaluateJavaScript(call) { [weak self, weak webView] _, _ in
             guard let self, let webView, self.browser == webView else { return }
             self.ready = true
-            self.setSpeed(self.speed)
+            self.pushConfig()
+            self.pushProps()
             self.applyPauseToWeb()
-            // Wait briefly for the iframe's first rendered frame before smoothly crossfading in.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak webView] in
                 guard let self, let webView, self.browser == webView else { return }
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.22
+                    ctx.duration = 0.28
                     webView.animator().alphaValue = 1
                 }
             }
         }
     }
 
-    func pause(_ value:Bool) {
+    func pause(_ value: Bool) {
         guard value != paused else { return }
         paused = value
-        // Pause animation non-destructively inside the page so resuming never destroys/recreates
-        // WKWebView or flashes black.
         if browser == nil && !paused {
             start()
             return

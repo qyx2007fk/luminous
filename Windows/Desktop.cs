@@ -316,6 +316,11 @@ namespace Luminous
             foreach (var view in views) view.ApplyPreferences(prefs);
         }
 
+        public void SetSceneProps(List<SceneProp> props)
+        {
+            foreach (var view in views) view.SetSceneProps(props);
+        }
+
         public void Pause(bool pause)
         {
             foreach (var view in views) view.Pause(pause);
