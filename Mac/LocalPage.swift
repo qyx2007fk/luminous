@@ -397,15 +397,17 @@ final class LocalPage: NSView, WKNavigationDelegate {
         let version = generation
         ready = false
         guard let loc = resolveSceneLocation() else { return }
-        // Block all external network schemes while allowing our offline custom schemes.
-        let rules = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp|file):\\/\\/"},"action":{"type":"block"}}]"#
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "LuminousOfflineV3", encodedContentRuleList: rules) {
+        // Block all external network/file schemes using WebKit-valid rules (no regex disjunctions).
+        let rules = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file://"},"action":{"type":"block"}}]"#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "LuminousOfflineV4", encodedContentRuleList: rules) {
             [weak self] filter, _ in
-            guard let self, version == self.generation, self.browser == nil, let filter else { return }
+            guard let self, version == self.generation, self.browser == nil else { return }
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
             config.mediaTypesRequiringUserActionForPlayback = .audio
-            config.userContentController.add(filter)
+            if let filter {
+                config.userContentController.add(filter)
+            }
             config.userContentController.add(WeakScriptProxy(self), name: "luminous")
             let handler = OfflineSchemeHandler(sceneRoot: loc.root, allowedSingleFile: loc.singleFile)
             config.setURLSchemeHandler(handler, forURLScheme: "luminous-host")

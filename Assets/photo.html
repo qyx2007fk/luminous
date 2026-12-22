@@ -240,6 +240,7 @@ function frame(ts) {
 
 function loadPhotoUrl(url) {
   imgReady = false; fgReady = false;
+  img.crossOrigin = 'anonymous';
   img.onload = () => {
     imgReady = true;
     const fw = 720, fh = Math.round(720 * (img.naturalHeight / Math.max(1, img.naturalWidth)));

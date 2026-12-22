@@ -790,7 +790,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let lowPower = cfg.pauseOnLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled
         let focusPause = cfg.pauseOnFullscreen && fullscreenBusy
         let suspended = sleeping || locked || lowPower || focusPause
-        let previewPaused = sleeping || locked || lowPower || (cfg.pausePreviewHidden && !editor.occlusionState.contains(.visible))
+        let editorOccluded = !editor.isVisible || editor.isMiniaturized || (!editor.isKeyWindow && !editor.occlusionState.contains(.visible))
+        let previewPaused = sleeping || locked || lowPower || (cfg.pausePreviewHidden && editorOccluded)
         preview.setSpeed(previewPaused ? 0 : Float(draft.speed) / 100)
         let active = !desktops.isEmpty
         trayPause.title = data.paused ? "继续播放" : "暂停播放"
@@ -816,6 +817,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         editor.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         refresh()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.refresh()
+        }
     }
     @objc func hideEditor() { editor.orderOut(nil); refresh() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { hideEditor(); return false }

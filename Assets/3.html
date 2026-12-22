@@ -45,10 +45,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   }
 
   // True WebGL2 Navier-Stokes GPU Fluid Simulation
-  const extFloat = gl && gl.getExtension('EXT_color_buffer_float');
-  const extLinear = gl && gl.getExtension('OES_texture_float_linear');
+  const extFloat = gl && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+  const extLinear = gl && (gl.getExtension('OES_texture_float_linear') || gl.getExtension('OES_texture_half_float_linear'));
   if (!gl || !extFloat) {
-    // Graceful silk-shader fallback if float FBOs are unavailable
+    // Graceful animated silk fallback if float FBOs are unavailable
     fallbackSilk();
     reportSchema();
     return;
@@ -58,7 +58,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   let DYE_W = 512, DYE_H = 512;
 
   const baseVS = `#version 300 es
-  in vec2 aPos;
+  layout(location = 0) in vec2 aPos;
   out vec2 vUv;
   void main(){
     vUv = aPos * 0.5 + 0.5;
@@ -264,12 +264,20 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     };
   }
 
-  const filt = extLinear ? gl.LINEAR : gl.NEAREST;
+  const filt = gl.LINEAR;
   let vel = createDouble(SIM_W, SIM_H, gl.RG16F, gl.RG, filt);
   let dye = createDouble(DYE_W, DYE_H, gl.RGBA16F, gl.RGBA, filt);
   let curl = createFBO(SIM_W, SIM_H, gl.R16F, gl.RED, gl.NEAREST);
   let div = createFBO(SIM_W, SIM_H, gl.R16F, gl.RED, gl.NEAREST);
   let press = createDouble(SIM_W, SIM_H, gl.R16F, gl.RED, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, dye.r.fbo);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    fallbackSilk();
+    reportSchema();
+    return;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
   function blit(target) {
     if (target) {
@@ -447,13 +455,29 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 
   function fallbackSilk() {
     const c2d = canvas.getContext('2d');
+    if (!c2d) return;
+    let ft = 0;
     function loop() {
       requestAnimationFrame(loop);
       if (paused) return;
-      canvas.width = innerWidth; canvas.height = innerHeight;
-      const g = c2d.createLinearGradient(0, 0, canvas.width, canvas.height);
-      g.addColorStop(0, '#0a1624'); g.addColorStop(1, '#12363e');
-      c2d.fillStyle = g; c2d.fillRect(0, 0, canvas.width, canvas.height);
+      ft += 0.016 * speed;
+      const w = canvas.width = Math.max(1, innerWidth);
+      const h = canvas.height = Math.max(1, innerHeight);
+      const pal = pickPalette();
+      c2d.fillStyle = `rgb(${(pal.bg[0]*255)|0},${(pal.bg[1]*255)|0},${(pal.bg[2]*255)|0})`;
+      c2d.fillRect(0, 0, w, h);
+      c2d.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 4; i++) {
+        const cx = w * (0.5 + 0.28 * Math.sin(ft * (0.4 + i * 0.12) + i * 1.6));
+        const cy = h * (0.5 + 0.24 * Math.cos(ft * (0.32 + i * 0.1) + i * 2.1));
+        const col = i % 2 === 0 ? pal.c1 : pal.c2;
+        const g = c2d.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.45);
+        g.addColorStop(0, `rgba(${(col[0]*255)|0},${(col[1]*255)|0},${(col[2]*255)|0},0.42)`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        c2d.fillStyle = g;
+        c2d.fillRect(0, 0, w, h);
+      }
+      c2d.globalCompositeOperation = 'source-over';
     }
     loop();
   }

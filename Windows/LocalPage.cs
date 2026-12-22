@@ -243,7 +243,7 @@ namespace Luminous
                 core.PermissionRequested += (o, e) => e.State = CoreWebView2PermissionState.Deny;
                 core.DownloadStarting += (o, e) => e.Cancel = true;
 
-                core.SetVirtualHostNameToFolderMapping("luminous.host", hostRuntimeDir, CoreWebView2HostResourceAccessKind.Deny);
+                core.SetVirtualHostNameToFolderMapping("luminous.host", hostRuntimeDir, CoreWebView2HostResourceAccessKind.Allow);
                 core.SetVirtualHostNameToFolderMapping("luminous.scene", sceneFolder, CoreWebView2HostResourceAccessKind.Allow);
 
                 core.WebMessageReceived += (o, e) => {
@@ -260,10 +260,9 @@ namespace Luminous
                 string hostUrl = pageMode == 1 ? "https://luminous.host/video.html"
                     : pageMode == 2 ? "https://luminous.host/photo.html"
                     : "https://luminous.host/frame.html";
-                bool first = true;
                 core.NavigationStarting += (o, e) => {
-                    e.Cancel = !first || !string.Equals(e.Uri, hostUrl, StringComparison.OrdinalIgnoreCase);
-                    first = false;
+                    e.Cancel = !string.Equals(e.Uri, hostUrl, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(e.Uri, "about:blank", StringComparison.OrdinalIgnoreCase);
                 };
                 core.FrameNavigationStarting += (o, e) => {
                     Uri u;
