@@ -157,15 +157,16 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     }));
     return {
       x, y, ang: a,
-      spd: 0.032 + Math.random() * 0.020,
-      baseSpd: 0.032 + Math.random() * 0.020,
-      turn: (Math.random() - 0.5) * 0.25,
+      spd: 0.015 + Math.random() * 0.009,
+      baseSpd: 0.015 + Math.random() * 0.009,
+      angVel: 0,
+      seed: idx * 2.17 + Math.random() * 3.14,
       phase: Math.random() * Math.PI * 2,
       depth, scale,
       variety: VARIETIES[idx % VARIETIES.length],
       segs,
       rippleCd: 0,
-      bubbleCd: 1.5 + Math.random() * 4.0
+      bubbleCd: 2.0 + Math.random() * 5.0
     };
   });
 
@@ -348,16 +349,16 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     const v = k.variety;
 
     // 1. Pectoral fins (segment 3) & Pelvic fins (segment 7)
-    const finSwing = Math.sin(k.phase) * 0.16;
+    const finSwing = Math.sin(k.phase) * 0.10;
     for (const side of [-1, 1]) {
       drawFanFin(pts[3].x, pts[3].y, angs[3] + side * (1.88 + finSwing * side), side,
                  unit * 3.15, unit * 1.55, v.finBase, v.finRay, shadowOnly);
-      drawFanFin(pts[7].x, pts[7].y, angs[7] + side * (2.18 - finSwing * 0.5 * side), side,
+      drawFanFin(pts[7].x, pts[7].y, angs[7] + side * (2.18 - finSwing * 0.4 * side), side,
                  unit * 1.65, unit * 0.82, v.finBase, v.finRay, shadowOnly);
     }
 
-    // 2. Caudal (tail) fin
-    const wag = Math.sin(k.phase - 2.3) * 0.36;
+    // 2. Caudal (tail) fin — calm graceful sweep
+    const wag = Math.sin(k.phase - 2.3) * 0.22;
     drawTailFin(pts, unit, wag, v.finBase, v.finRay, shadowOnly);
 
     // 3. Delicate Koi Barbels (whiskers) near snout
@@ -555,61 +556,69 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       rainTimer = 2.6 + Math.random() * 3.4;
     }
 
-    // Update Koi kinematics
+    // Update Koi kinematics — serene, stately Zen inertia & wide graceful arcs
     for (let i = 0; i < count; i++) {
       const k = allKoi[i];
-      k.turn += (Math.random() - 0.5) * dt * 1.2;
-      k.turn *= 0.94;
-      let targetSpd = k.baseSpd;
+      // Slow smooth harmonic wander (zero per-frame jitter)
+      let desiredTurn = Math.sin(t * 0.24 + k.seed) * 0.18 + Math.cos(t * 0.11 + k.seed * 1.7) * 0.12;
+      // Gentle stroke-and-glide speed modulation
+      const glide = 0.86 + 0.18 * (0.5 + 0.5 * Math.sin(k.phase * 0.5));
+      let targetSpd = k.baseSpd * glide;
 
-      if (k.x < 0.17 || k.x > 0.83 || k.y < 0.17 || k.y > 0.83) {
+      // Soft wide turn back toward open water center
+      if (k.x < 0.19 || k.x > 0.81 || k.y < 0.19 || k.y > 0.81) {
         const toCenter = Math.atan2(0.5 - k.y, 0.5 - k.x);
         const diff = Math.atan2(Math.sin(toCenter - k.ang), Math.cos(toCenter - k.ang));
-        k.ang += diff * dt * 1.45;
+        desiredTurn += Math.max(-0.65, Math.min(0.65, diff * 0.72));
       }
       if (feedPt) {
         const dx = feedPt.x - k.x, dy = feedPt.y - k.y, dist = Math.hypot(dx, dy);
-        if (dist > 0.06 && dist < 0.52) {
+        if (dist > 0.08 && dist < 0.50) {
           const aim = Math.atan2(dy, dx);
-          k.ang += Math.atan2(Math.sin(aim - k.ang), Math.cos(aim - k.ang)) * dt * 1.5;
-          targetSpd = k.baseSpd * 1.42;
+          const diff = Math.atan2(Math.sin(aim - k.ang), Math.cos(aim - k.ang));
+          desiredTurn = Math.max(-0.70, Math.min(0.70, diff * 0.75));
+          targetSpd = k.baseSpd * 1.25;
         }
       }
       if (rippleOn && ptr.active && !feedPt) {
         const dx = k.x - ptr.x, dy = k.y - ptr.y, dist = Math.hypot(dx, dy);
-        if (dist < 0.12 && dist > 0.001) {
+        if (dist < 0.11 && dist > 0.001) {
           const away = Math.atan2(dy, dx);
-          k.ang += Math.atan2(Math.sin(away - k.ang), Math.cos(away - k.ang)) * dt * 3.0;
-          targetSpd = k.baseSpd * 2.05;
+          const diff = Math.atan2(Math.sin(away - k.ang), Math.cos(away - k.ang));
+          desiredTurn = Math.max(-0.85, Math.min(0.85, diff * 0.95));
+          targetSpd = k.baseSpd * 1.35;
         }
       }
 
-      k.spd += (targetSpd - k.spd) * Math.min(1, dt * 3);
-      k.ang += k.turn * dt;
-      k.phase += dt * (4.0 + k.spd * 72) * speed;
+      // Smooth heavy angular & linear momentum (real Nishikigoi inertia)
+      k.angVel += (desiredTurn - k.angVel) * Math.min(1, dt * 1.8);
+      k.spd += (targetSpd - k.spd) * Math.min(1, dt * 1.6);
+      k.ang += k.angVel * dt * speed;
+      k.phase += dt * (2.0 + k.spd * 42) * speed;
       k.x = Math.max(0.06, Math.min(0.94, k.x + Math.cos(k.ang) * k.spd * dt * speed));
       k.y = Math.max(0.06, Math.min(0.94, k.y + Math.sin(k.ang) * k.spd * dt * speed));
 
-      // 16-segment smooth kinematic spine follow
+      // 16-segment calm kinematic spine follow (steady head, gentle trailing sway)
       const segLen = 0.0068 * k.scale;
       k.segs[0].x = k.x; k.segs[0].y = k.y;
       for (let s = 1; s < k.segs.length; s++) {
         const prev = k.segs[s - 1], cur = k.segs[s];
         const a = Math.atan2(cur.y - prev.y, cur.x - prev.x);
-        const sway = Math.sin(k.phase - s * 0.36) * 0.00038 * s;
+        const swayFactor = Math.max(0, (s - 2) / 14);
+        const sway = Math.sin(k.phase - s * 0.34) * 0.0022 * swayFactor;
         cur.x = prev.x + Math.cos(a) * segLen - Math.sin(a) * sway;
         cur.y = prev.y + Math.sin(a) * segLen + Math.cos(a) * sway;
       }
 
       k.rippleCd -= dt;
-      if (k.rippleCd <= 0 && k.spd > k.baseSpd * 1.35) {
-        dropWave(k.x, k.y, 1, 0.42);
-        k.rippleCd = 0.25;
+      if (k.rippleCd <= 0 && k.spd > k.baseSpd * 1.20) {
+        dropWave(k.x, k.y, 1, 0.32);
+        k.rippleCd = 0.40;
       }
       k.bubbleCd -= dt;
-      if (k.bubbleCd <= 0 && bubbles.length < 18) {
+      if (k.bubbleCd <= 0 && bubbles.length < 16) {
         bubbles.push({ x: k.x + Math.cos(k.ang) * 0.01, y: k.y + Math.sin(k.ang) * 0.01, r: 1.2, life: 1.0 });
-        k.bubbleCd = 3.2 + Math.random() * 5.0;
+        k.bubbleCd = 4.0 + Math.random() * 6.0;
       }
     }
 
