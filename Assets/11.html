@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0b1020;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const SKIES = [
+    { top: '#091124', mid: '#172848', bot: '#2e3f63', baseHue: 192 }, // 暮光纪念碑
+    { top: '#140c1f', mid: '#321b46', bot: '#6e3b5c', baseHue: 332 }, // 樱霞天际
+    { top: '#071418', mid: '#0f2b30', bot: '#1e4a4c', baseHue: 158 }  // 翡翠云海
+  ];
+
+  let props = { sky: '0', auto: '1', hideHud: '0', _music: '1' };
+  let speed = 1, maxFps = 60, quality = 1.5, paused = false;
+  let ptr = { active: false, down: false, wasDown: false, lastClickTs: 0 };
+  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
+
+  let blocks = [];
+  let debris = [];
+  let waves = [];
+  let mover = null;
+  let camY = 0, targetCamY = 0;
+  let score = 0, best = 0, streak = 0, restartTimer = 0;
+
+  const stars = Array.from({ length: 85 }, () => ({
+    x: Math.random(), y: Math.random() * 0.65, r: 0.6 + Math.random() * 1.4, ph: Math.random() * 6.28
+  }));
+
+  function reportSchema() {
+    parent.postMessage({
+      type: 'luminous:schema',
+      interactive: true,
+      controls: [
+        { id: 'sky', label: '天际配色', type: 'select', options: ['暮光蓝', '樱霞紫', '翡翠青'], default: '0' },
+        { id: 'auto', label: '闲置自建', type: 'toggle', default: '1' },
+        { id: 'hideHud', label: '隐身模式', type: 'toggle', default: '0' },
+        { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
+      ]
+    }, '*');
+  }
+
+  function hsl(h, s, l) { return 'hsl(' + ((h % 360 + 360) % 360).toFixed(0) + ',' + s + '%,' + l + '%)'; }
+
+  function spawnMover() {
+    const top = blocks[blocks.length - 1];
+    const dir = blocks.length % 2 === 0 ? 1 : -1;
+    const spd = Math.min(0.68, 0.28 + blocks.length * 0.012);
+    mover = {
+      x: dir > 0 ? 0.18 : 0.82 - top.w,
+      w: top.w,
+      y: top.y + 1,
+      dir, spd
+    };
+  }
+
+  function resetGame() {
+    blocks = [{ x: 0.37, w: 0.26, y: 0 }];
+    debris = [];
+    waves = [];
+    score = 0; streak = 0;
+    camY = 0; targetCamY = 0;
+    restartTimer = 0;
+    spawnMover();
+  }
+
+  function dropBlock() {
+    if (!mover || restartTimer > 0) return;
+    const top = blocks[blocks.length - 1];
+    const diff = mover.x - top.x;
+
+    // Generous & satisfying perfect snap
+    if (Math.abs(diff) < 0.014) {
+      streak++;
+      const bonusW = streak >= 3 ? Math.min(0.28, top.w + 0.008) : top.w;
+      const nx = top.x - (bonusW - top.w) * 0.5;
+      blocks.push({ x: nx, w: bonusW, y: mover.y, perfect: true });
+      waves.push({ x: nx + bonusW * 0.5, y: mover.y, r: 0, alpha: 0.9 });
+      score++;
+      if (score > best) best = score;
+      targetCamY = Math.max(0, blocks.length - 6);
+      spawnMover();
+      return;
+    }
+
+    const left = Math.max(top.x, mover.x);
+    const right = Math.min(top.x + top.w, mover.x + mover.w);
+    const overlap = right - left;
+    if (overlap <= 0.012) {
+      // Missed completely -> tumble mover & gently restart
+      debris.push({ x: mover.x, w: mover.w, y: mover.y, vy: 0, vx: mover.dir * 0.08, rot: 0, vrot: mover.dir * 1.4, life: 1.0, idx: blocks.length });
+      mover = null;
+      restartTimer = 2.0;
+      return;
+    }
+
+    // Slice overhanging piece with falling physics
+    streak = 0;
+    const cutX = diff > 0 ? right : mover.x;
+    const cutW = mover.w - overlap;
+    debris.push({
+      x: cutX, w: cutW, y: mover.y, vy: 0, vx: (diff > 0 ? 1 : -1) * 0.06,
+      rot: 0, vrot: (diff > 0 ? 1 : -1) * 1.6, life: 1.0, idx: blocks.length
+    });
+    blocks.push({ x: left, w: overlap, y: mover.y });
+    score++;
+    if (score > best) best = score;
+    targetCamY = Math.max(0, blocks.length - 6);
+    spawnMover();
+  }
+
+  function resize() {
+    dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
+    W = Math.max(1, Math.floor(innerWidth * dpr));
+    H = Math.max(1, Math.floor(innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+  }
+  addEventListener('resize', resize);
+  resize();
+  resetGame();
+
+  function drawSlab(x, w, yUnit, idx, sky, alpha, rot) {
+    const slabH = Math.min(W, H) * 0.052;
+    const baseScreenY = H * 0.80;
+    const sx = x * W, sw = w * W;
+    const sy = baseScreenY - (yUnit - camY) * slabH;
+    if (sy > H + slabH * 2 || sy < -slabH * 2) return;
+
+    const hue = sky.baseHue + idx * 7;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (rot) {
+      ctx.translate(sx + sw * 0.5, sy);
+      ctx.rotate(rot);
+      ctx.translate(-(sx + sw * 0.5), -sy);
+    }
+    // 3D architectural bevel face
+    const grad = ctx.createLinearGradient(sx, sy - slabH, sx + sw, sy);
+    grad.addColorStop(0, hsl(hue, 56, 68));
+    grad.addColorStop(1, hsl(hue + 14, 48, 44));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(sx, sy - slabH, sw, slabH * 0.94, 4 * dpr);
+    ctx.fill();
+
+    // Top luminous glass ledge
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(sx + 3 * dpr, sy - slabH + 1.5 * dpr, Math.max(0, sw - 6 * dpr), slabH * 0.16);
+    // Subtle dark floor joint shadow
+    ctx.fillStyle = 'rgba(4,8,18,0.28)';
+    ctx.fillRect(sx, sy - slabH * 0.12, sw, slabH * 0.08);
+    ctx.restore();
+  }
+
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    if (paused) return;
+    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
+    const dt = lastTs ? Math.min(0.04, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    t += dt * speed;
+
+    const sky = SKIES[Math.max(0, Math.min(SKIES.length - 1, parseInt(props.sky || '0', 10) || 0))];
+
+    if (ptr.active && ptr.down && !ptr.wasDown) {
+      ptr.lastClickTs = performance.now();
+      dropBlock();
+    }
+    ptr.wasDown = ptr.down;
+
+    if (restartTimer > 0) {
+      restartTimer -= dt;
+      if (restartTimer <= 0) resetGame();
+    }
+
+    const idleSec = (performance.now() - ptr.lastClickTs) / 1000;
+    const autoBuild = props.auto !== '0' && idleSec > 10.0;
+
+    if (mover) {
+      mover.x += mover.dir * mover.spd * dt * speed;
+      if (mover.x < 0.16) { mover.x = 0.16; mover.dir = 1; }
+      if (mover.x + mover.w > 0.84) { mover.x = 0.84 - mover.w; mover.dir = -1; }
+      if (autoBuild) {
+        const top = blocks[blocks.length - 1];
+        if (Math.abs(mover.x - top.x) < 0.011) {
+          if (blocks.length > 22) resetGame();
+          else dropBlock();
+        }
+      }
+    }
+
+    camY += (targetCamY - camY) * Math.min(1, dt * 4.5);
+
+    // Sky gradient
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, sky.top);
+    g.addColorStop(0.55, sky.mid);
+    g.addColorStop(1, sky.bot);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // Twinkling stars
+    for (const s of stars) {
+      const a = 0.22 + 0.55 * (0.5 + 0.5 * Math.sin(t * 1.1 + s.ph));
+      ctx.fillStyle = 'rgba(240,248,255,' + a.toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r * dpr, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Pedestal base extending to bottom
+    const slabH = Math.min(W, H) * 0.052;
+    const baseY = H * 0.80 + camY * slabH;
+    if (baseY < H + slabH) {
+      const ped = ctx.createLinearGradient(0, baseY, 0, H);
+      ped.addColorStop(0, 'rgba(12,18,32,0.85)');
+      ped.addColorStop(1, 'rgba(6,9,18,0.98)');
+      ctx.fillStyle = ped;
+      ctx.fillRect(W * 0.37, baseY - 2, W * 0.26, H - baseY + 20);
+    }
+
+    // Stacked blocks
+    for (let i = 0; i < blocks.length; i++) {
+      drawSlab(blocks[i].x, blocks[i].w, blocks[i].y, i, sky, 1.0, 0);
+    }
+    if (mover) drawSlab(mover.x, mover.w, mover.y, blocks.length, sky, 0.96, 0);
+
+    // Falling cut debris
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i];
+      d.vy -= 14.0 * dt;
+      d.y += d.vy * dt;
+      d.x += d.vx * dt;
+      d.rot += d.vrot * dt;
+      d.life -= dt * 0.85;
+      if (d.life <= 0) { debris.splice(i, 1); continue; }
+      drawSlab(d.x, d.w, d.y, d.idx, sky, d.life, d.rot);
+    }
+
+    // Perfect alignment resonance rings
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = waves.length - 1; i >= 0; i--) {
+      const wv = waves[i];
+      wv.r += dt * 0.26;
+      wv.alpha -= dt * 1.15;
+      if (wv.alpha <= 0) { waves.splice(i, 1); continue; }
+      const sy = H * 0.80 - (wv.y - camY) * slabH - slabH * 0.5;
+      ctx.strokeStyle = 'rgba(255,244,196,' + wv.alpha.toFixed(3) + ')';
+      ctx.lineWidth = 2.2 * dpr;
+      ctx.beginPath(); ctx.ellipse(wv.x * W, sy, wv.r * W * 0.6, wv.r * slabH * 1.6, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // Minimal HUD
+    if (props.hideHud !== '1') {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      ctx.font = '200 ' + Math.round(52 * dpr) + 'px -apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif';
+      ctx.fillText(String(score), W * 0.5, H * 0.14);
+      ctx.fillStyle = 'rgba(220,235,255,0.62)';
+      ctx.font = '400 ' + Math.round(13 * dpr) + 'px -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI",sans-serif';
+      const sub = autoBuild ? '闲置自建演示  ·  点击桌面任意处亲自堆叠'
+        : (streak >= 2 ? '完美连击 ×' + streak + '  ·  最高 ' + best + ' 层' : '点击桌面任意处落砖  ·  最高 ' + best + ' 层');
+      ctx.fillText(sub, W * 0.5, H * 0.185);
+    }
+  }
+
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:config') {
+      if (typeof d.speed === 'number') speed = d.speed;
+      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
+      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
+    } else if (d.type === 'luminous:props' && d.values) {
+      props = Object.assign(props, d.values);
+    } else if (d.type === 'luminous:pointer') {
+      ptr.active = !!d.active; ptr.down = !!d.down;
+    } else if (d.type === 'luminous:pause') {
+      paused = !!d.paused; lastTs = 0;
+    }
+  });
+
+  reportSchema();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -223,6 +223,9 @@ final class Canvas: NSView {
     private var currentVivify = false
     private var controls = Interaction()
     private var timer: Timer?
+    private var clickLocalMonitor: Any?
+    private var clickGlobalMonitor: Any?
+    private var pendingClick = false
     private var lastPoint: CGPoint?
     private var lastDown = false
     private var wasInside = false
@@ -472,11 +475,20 @@ final class Canvas: NSView {
     }
 
     override func viewDidMoveToWindow() { updateTracking() }
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        removeClickMonitors()
+    }
+
+    private func removeClickMonitors() {
+        if let m = clickLocalMonitor { NSEvent.removeMonitor(m); clickLocalMonitor = nil }
+        if let m = clickGlobalMonitor { NSEvent.removeMonitor(m); clickGlobalMonitor = nil }
+    }
 
     func updateTracking() {
         timer?.invalidate()
         timer = nil
+        removeClickMonitors()
         let scale = editingLights ? 1 : 1 + CGFloat(controls.depth) * 0.0015
         camera.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
         camera.position = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -484,9 +496,20 @@ final class Canvas: NSView {
         page?.frame = dynamicFrame
         videoView?.frame = dynamicFrame
         lastPoint = nil
+        pendingClick = false
         guard window != nil, clock.speed != 0, watching else { return }
-        let tick = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in self?.track() }
-        tick.tolerance = 0.006
+        if sceneInteractive {
+            clickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] ev in
+                self?.pendingClick = true
+                return ev
+            }
+            clickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+                self?.pendingClick = true
+            }
+        }
+        let interval: TimeInterval = sceneInteractive ? (1.0 / 60.0) : (1.0 / 30.0)
+        let tick = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.track() }
+        tick.tolerance = sceneInteractive ? 0.003 : 0.006
         RunLoop.main.add(tick, forMode: .common)
         timer = tick
     }
@@ -495,7 +518,10 @@ final class Canvas: NSView {
         guard watching, let window else { return }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let inside = bounds.contains(p)
-        let down = inside && (NSEvent.pressedMouseButtons & 1) != 0
+        let pressedNow = (NSEvent.pressedMouseButtons & 1) != 0
+        let tapEdge = pendingClick && !lastDown
+        pendingClick = false
+        let down = inside && (pressedNow || tapEdge)
         guard p != lastPoint || down != lastDown || inside != wasInside else { return }
         lastPoint = p
         lastDown = down

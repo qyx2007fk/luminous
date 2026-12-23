@@ -345,7 +345,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if scene.isVideo { badgeText = "视频" }
             else if scene.isPackage { badgeText = "场景包" }
             else if scene.isVivifiedPhoto { badgeText = "活体" }
-            else if scene.isWeb { badgeText = i < originals.count ? "旗舰" : "HTML" }
+            else if scene.isWeb { badgeText = i < originals.count ? (scene.name.hasPrefix("摸鱼") ? "摸鱼" : "旗舰") : "HTML" }
             else { badgeText = effects[scene.effect] }
             let badge = card.label(badgeText,
                                    NSRect(x: 118, y: 115, width: 50, height: 19), 12,

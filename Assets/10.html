@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#090807;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const BLESSINGS = ['功德 +1', 'Bug -1', '暴富 +1', '摸鱼 +1', '烦恼 -1'];
+  const THEMES = [
+    { bg0: '#0a0806', bg1: '#1d150c', gold: '#f4c76b', glow: 'rgba(248,198,104,', body0: '#2d2219', body1: '#140f0c', text: '#ffe8b2' }, // 檀木鎏金
+    { bg0: '#060c0c', bg1: '#0e2221', gold: '#75e8cc', glow: 'rgba(117,232,204,', body0: '#162828', body1: '#0b1416', text: '#d8fff4' }, // 翡翠禅意
+    { bg0: '#090710', bg1: '#1a122a', gold: '#c9a6ff', glow: 'rgba(198,162,255,', body0: '#221a32', body1: '#100c1a', text: '#efe2ff' }  // 赛博紫莲
+  ];
+
+  let props = { blessing: '0', theme: '0', autoTap: '0', beatTap: '1', hideHud: '0', _clock: '0', _music: '1' };
+  let speed = 1, maxFps = 60, quality = 1.5, paused = false;
+  let ptr = { x: 0.5, y: 0.5, active: false, down: false, wasDown: false };
+  let audio = { bass: 0, beat: 0, active: false };
+  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
+
+  let count = 0;
+  try { count = parseInt(localStorage.getItem('lum_muyu_count') || '0', 10) || 0; } catch (_) {}
+
+  // Spring physics for wooden fish bounce + mallet strike
+  let fishScale = 1.0, fishVel = 0;
+  let malletAng = -0.35, malletVel = 0;
+  let hitGlow = 0, autoTimer = 0, beatCd = 0;
+  const ripples = [];
+  const floaters = [];
+  const incense = Array.from({ length: 32 }, () => ({
+    x: 0.3 + Math.random() * 0.4,
+    y: 0.5 + Math.random() * 0.5,
+    r: 1.0 + Math.random() * 2.2,
+    vy: 0.015 + Math.random() * 0.025,
+    ph: Math.random() * Math.PI * 2
+  }));
+
+  function reportSchema() {
+    parent.postMessage({
+      type: 'luminous:schema',
+      interactive: true,
+      controls: [
+        { id: 'blessing', label: '文案模式', type: 'select', options: ['功德+1', 'Bug-1', '暴富+1', '摸鱼+1', '烦恼-1'], default: '0' },
+        { id: 'theme', label: '禅境配色', type: 'select', options: ['檀木鎏金', '翡翠禅意', '赛博紫莲'], default: '0' },
+        { id: 'autoTap', label: '自动挂机', type: 'toggle', default: '0' },
+        { id: 'beatTap', label: '随音乐敲', type: 'toggle', default: '1' },
+        { id: 'hideHud', label: '隐藏计数', type: 'toggle', default: '0' },
+        { id: '_clock', label: '桌面时钟', type: 'select', options: ['关闭', '极简', '纤细', '大字'], default: '0' }
+      ]
+    }, '*');
+  }
+
+  function strike(isAuto) {
+    count++;
+    try { localStorage.setItem('lum_muyu_count', String(count)); } catch (_) {}
+    fishVel = -2.6;
+    malletAng = 0.08;
+    malletVel = -4.2;
+    hitGlow = 1.0;
+    ripples.push({ r: 0.08, alpha: 0.65 });
+    const bIdx = Math.max(0, Math.min(BLESSINGS.length - 1, parseInt(props.blessing || '0', 10) || 0));
+    floaters.push({
+      text: BLESSINGS[bIdx],
+      x: 0.5 + (Math.random() - 0.5) * 0.09,
+      y: 0.40,
+      vy: 0.11,
+      life: 1.0,
+      scale: isAuto ? 0.92 : 1.06
+    });
+  }
+
+  function resize() {
+    dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
+    W = Math.max(1, Math.floor(innerWidth * dpr));
+    H = Math.max(1, Math.floor(innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function drawWoodenFish(cx, cy, R, theme) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1 / Math.sqrt(fishScale), fishScale); // squash-and-stretch volume conservation
+
+    // Soft halo behind wooden fish
+    const halo = ctx.createRadialGradient(0, 0, R * 0.2, 0, 0, R * 1.9);
+    halo.addColorStop(0, theme.glow + (0.14 + hitGlow * 0.28).toFixed(3) + ')');
+    halo.addColorStop(1, theme.glow + '0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(0, 0, R * 1.9, 0, Math.PI * 2); ctx.fill();
+
+    // Sculpted traditional Zen wooden fish silhouette
+    ctx.beginPath();
+    ctx.moveTo(-R * 0.96, R * 0.12);
+    ctx.bezierCurveTo(-R * 1.02, -R * 0.68, -R * 0.22, -R * 0.96, R * 0.45, -R * 0.78);
+    ctx.bezierCurveTo(R * 1.02, -R * 0.62, R * 1.08, R * 0.22, R * 0.76, R * 0.56);
+    ctx.bezierCurveTo(R * 0.42, R * 0.88, -R * 0.42, R * 0.86, -R * 0.78, R * 0.60);
+    ctx.bezierCurveTo(-R * 0.94, R * 0.46, -R * 0.94, R * 0.28, -R * 0.96, R * 0.12);
+    ctx.closePath();
+
+    const bodyGrad = ctx.createRadialGradient(-R * 0.28, -R * 0.36, R * 0.1, 0, R * 0.1, R * 1.25);
+    bodyGrad.addColorStop(0, theme.body0);
+    bodyGrad.addColorStop(0.68, theme.body1);
+    bodyGrad.addColorStop(1, '#070605');
+    ctx.fillStyle = bodyGrad;
+    ctx.shadowColor = 'rgba(0,0,0,0.65)';
+    ctx.shadowBlur = 32 * dpr;
+    ctx.shadowOffsetY = 16 * dpr;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+
+    // Gold lacquer rim outline
+    ctx.strokeStyle = theme.glow + (0.45 + hitGlow * 0.45).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(1.5, 2.2 * dpr);
+    ctx.stroke();
+
+    // Carved acoustic resonance slit + circular eye hole
+    ctx.beginPath();
+    ctx.moveTo(-R * 0.86, R * 0.22);
+    ctx.quadraticCurveTo(-R * 0.15, R * 0.10, R * 0.42, R * 0.24);
+    ctx.strokeStyle = '#050404';
+    ctx.lineWidth = R * 0.11;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = theme.glow + (0.35 + hitGlow * 0.45).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(1.2, 1.8 * dpr);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(R * 0.42, R * 0.24, R * 0.145, 0, Math.PI * 2);
+    ctx.fillStyle = '#060505';
+    ctx.fill();
+    ctx.strokeStyle = theme.glow + (0.55 + hitGlow * 0.40).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(1.4, 2.0 * dpr);
+    ctx.stroke();
+
+    // Subtle carved cloud-scroll filigree on crown
+    ctx.beginPath();
+    ctx.arc(-R * 0.12, -R * 0.26, R * 0.26, Math.PI * 1.08, Math.PI * 1.88);
+    ctx.strokeStyle = theme.glow + (0.28 + hitGlow * 0.35).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(1.2, 1.8 * dpr);
+    ctx.stroke();
+
+    // Glossy crown studio highlight
+    const hi = ctx.createRadialGradient(-R * 0.25, -R * 0.55, 2, -R * 0.2, -R * 0.48, R * 0.48);
+    hi.addColorStop(0, 'rgba(255,255,255,0.18)');
+    hi.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = hi;
+    ctx.beginPath(); ctx.ellipse(-R * 0.2, -R * 0.48, R * 0.48, R * 0.22, -0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawMallet(cx, cy, R, theme) {
+    ctx.save();
+    ctx.translate(cx + R * 1.42, cy - R * 0.45);
+    ctx.rotate(malletAng);
+    // Handle
+    ctx.strokeStyle = theme.gold;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = Math.max(3, R * 0.09);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(R * 0.15, 0);
+    ctx.lineTo(-R * 1.15, -R * 0.16);
+    ctx.stroke();
+    // Padded mallet head
+    ctx.globalAlpha = 1;
+    const g = ctx.createRadialGradient(-R * 1.24, -R * 0.20, 2, -R * 1.22, -R * 0.18, R * 0.24);
+    g.addColorStop(0, theme.text);
+    g.addColorStop(0.55, theme.gold);
+    g.addColorStop(1, theme.body1);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(-R * 1.22, -R * 0.18, R * 0.21, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    if (paused) return;
+    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
+    const dt = lastTs ? Math.min(0.04, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    t += dt * speed;
+
+    const theme = THEMES[Math.max(0, Math.min(THEMES.length - 1, parseInt(props.theme || '0', 10) || 0))];
+
+    // Click anywhere on desktop to strike!
+    if (ptr.active && ptr.down && !ptr.wasDown) strike(false);
+    ptr.wasDown = ptr.down;
+
+    // Optional Auto-Tap meditation or Audio Beat Tap
+    if (props.autoTap === '1') {
+      autoTimer += dt * speed;
+      if (autoTimer >= 0.92) { autoTimer = 0; strike(true); }
+    }
+    if (beatCd > 0) beatCd -= dt;
+    if (props.beatTap !== '0' && audio.active && audio.beat > 0.56 && beatCd <= 0) {
+      strike(true);
+      beatCd = 0.38;
+    }
+
+    // Spring-damper physics
+    fishVel += (1.0 - fishScale) * 145 * dt;
+    fishVel *= Math.pow(0.015, dt);
+    fishScale = Math.max(0.84, Math.min(1.12, fishScale + fishVel * dt));
+
+    malletVel += (-0.36 - malletAng) * 95 * dt;
+    malletVel *= Math.pow(0.02, dt);
+    malletAng += malletVel * dt;
+    hitGlow *= Math.pow(0.04, dt);
+
+    // Background
+    const cx = W * 0.5, cy = H * 0.55;
+    const R = Math.min(W, H) * 0.155;
+    const bg = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, Math.max(W, H) * 0.78);
+    bg.addColorStop(0, theme.bg1);
+    bg.addColorStop(1, theme.bg0);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle lotus/zen geometric rings on floor
+    ctx.strokeStyle = theme.glow + '0.07)';
+    ctx.lineWidth = Math.max(1, dpr);
+    for (let k = 1; k <= 3; k++) {
+      ctx.beginPath(); ctx.ellipse(cx, cy + R * 0.62, R * (1.2 + k * 0.65), R * (0.32 + k * 0.18), 0, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Incense golden motes rising gently
+    for (const m of incense) {
+      m.y -= m.vy * dt * speed;
+      m.x += Math.sin(t * 0.7 + m.ph) * 0.008 * dt;
+      if (m.y < 0.05) { m.y = 0.96; m.x = 0.32 + Math.random() * 0.36; }
+      const fade = Math.sin(m.y * Math.PI);
+      ctx.fillStyle = theme.glow + (fade * 0.34).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(m.x * W, m.y * H, m.r * dpr, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Expanding soundwave ripples
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i];
+      rp.r += dt * 0.36;
+      rp.alpha -= dt * 0.68;
+      if (rp.alpha <= 0) { ripples.splice(i, 1); continue; }
+      ctx.strokeStyle = theme.glow + rp.alpha.toFixed(3) + ')';
+      ctx.lineWidth = (2.2 * rp.alpha + 0.6) * dpr;
+      ctx.beginPath(); ctx.arc(cx, cy, rp.r * Math.min(W, H), 0, Math.PI * 2); ctx.stroke();
+    }
+
+    drawWoodenFish(cx, cy, R, theme);
+    drawMallet(cx, cy, R, theme);
+
+    // Floating blessings
+    ctx.textAlign = 'center';
+    for (let i = floaters.length - 1; i >= 0; i--) {
+      const fl = floaters[i];
+      fl.y -= fl.vy * dt;
+      fl.life -= dt * 0.85;
+      if (fl.life <= 0) { floaters.splice(i, 1); continue; }
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, fl.life * 1.4);
+      ctx.fillStyle = theme.text;
+      ctx.shadowColor = theme.gold;
+      ctx.shadowBlur = 14 * dpr;
+      ctx.font = '600 ' + Math.round(24 * fl.scale * dpr) + 'px -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI",sans-serif';
+      ctx.fillText(fl.text, fl.x * W, fl.y * H);
+      ctx.restore();
+    }
+
+    // Minimalist counter HUD
+    if (props.hideHud !== '1') {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.glow + '0.72)';
+      ctx.font = '300 ' + Math.round(14 * dpr) + 'px -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI",sans-serif';
+      ctx.fillText('点击桌面任意处敲击  ·  累计 ' + count, cx, cy + R * 1.42);
+    }
+  }
+
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:config') {
+      if (typeof d.speed === 'number') speed = d.speed;
+      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
+      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
+    } else if (d.type === 'luminous:props' && d.values) {
+      props = Object.assign(props, d.values);
+    } else if (d.type === 'luminous:pointer') {
+      ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
+    } else if (d.type === 'luminous:audio') {
+      audio = d;
+    } else if (d.type === 'luminous:pause') {
+      paused = !!d.paused; lastTs = 0;
+    }
+  });
+
+  reportSchema();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

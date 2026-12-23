@@ -68,6 +68,7 @@ namespace Luminous
         void UpdateTimer()
         {
             bool watch = scene != null && !editingLights && (scene.Depth > 0 || scene.Trail > 0 || sceneInteractive);
+            timer.Interval = TimeSpan.FromMilliseconds(sceneInteractive ? 16 : 33);
             timer.IsEnabled = watch && !suspended && IsLoaded;
         }
 
@@ -145,7 +146,8 @@ namespace Luminous
             var cursor = Forms.Cursor.Position;
             Point p = PointFromScreen(new Point(cursor.X, cursor.Y));
             bool inside = new Rect(RenderSize).Contains(p);
-            bool down = inside && (GetAsyncKeyState(0x01) & 0x8000) != 0;
+            short keyState = GetAsyncKeyState(0x01);
+            bool down = inside && (((keyState & 0x8000) != 0) || (((keyState & 0x0001) != 0) && !lastDown));
             if (previous == p && down == lastDown && inside == wasInside) return;
             lastDown = down;
             wasInside = inside;

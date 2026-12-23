@@ -17,10 +17,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   const ctx = canvas.getContext('2d', { alpha: false });
 
   const MOODS = [
-    { tint: 'rgba(255,214,154,0.07)', caustics: 'rgba(255,236,192,0.11)', glint: [255, 244, 218], water: [16, 28, 26] }, // 暖阳
-    { tint: 'rgba(116,208,184,0.08)', caustics: 'rgba(176,246,224,0.09)', glint: [208, 252, 240], water: [12, 30, 28] }, // 翠竹
-    { tint: 'rgba(88,140,228,0.14)',  caustics: 'rgba(182,216,255,0.08)', glint: [214, 232, 255], water: [10, 18, 34] }, // 月影
-    { tint: 'rgba(8,14,20,0.20)',     caustics: 'rgba(218,226,236,0.06)', glint: [238, 244, 250], water: [10, 14, 18] }  // 墨韵
+    { tint: 'rgba(255,214,154,0.07)', caustics: 'rgba(255,236,192,0.10)', glint: [255, 244, 218], water: [14, 24, 22] },
+    { tint: 'rgba(116,208,184,0.08)', caustics: 'rgba(176,246,224,0.09)', glint: [208, 252, 240], water: [10, 28, 26] },
+    { tint: 'rgba(88,140,228,0.14)',  caustics: 'rgba(182,216,255,0.08)', glint: [214, 232, 255], water: [10, 18, 34] },
+    { tint: 'rgba(8,14,20,0.20)',     caustics: 'rgba(218,226,236,0.06)', glint: [238, 244, 250], water: [10, 14, 18] }
   ];
 
   let props = { mood: '0', koiCount: '6', ripple: '1', _clock: '0', _music: '1' };
@@ -29,7 +29,6 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   let audio = { bass: 0, beat: 0, active: false };
   let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0, feedPt = null, feedTimer = 0;
 
-  // Real 2D wave-equation heightfield
   const GW = 136, GH = 76;
   let hCur = new Float32Array(GW * GH);
   let hPrv = new Float32Array(GW * GH);
@@ -66,9 +65,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
         const x = cx + dx;
         if (x <= 1 || x >= GW - 2) continue;
         const d2 = dx * dx + dy * dy;
-        if (d2 <= r2) {
-          hPrv[y * GW + x] += strength * Math.cos(Math.sqrt(d2) / radius * Math.PI * 0.5);
-        }
+        if (d2 <= r2) hPrv[y * GW + x] += strength * Math.cos(Math.sqrt(d2) / radius * Math.PI * 0.5);
       }
     }
   }
@@ -85,80 +82,89 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     const tmp = hPrv; hPrv = hCur; hCur = tmp;
   }
 
-  // 6 authentic Nishikigoi varieties with organic multi-lobe markings & scale sheen
+  // 6 authentic Nishikigoi varieties with feathered RGB pigment saddles
   const VARIETIES = [
-    { // 0: 红白 Kohaku
-      base: '#f6f2ea', belly: '#d8d0c4', scaleCol: 'rgba(210,198,184,0.26)',
-      finBase: [252, 246, 236], finRay: 'rgba(225,212,196,0.46)', barbel: '#d89b78',
+    { // 红白 Kohaku
+      base: '#f4efe6', scaleCol: 'rgba(195,182,166,0.24)',
+      finRGB: [248, 242, 232], finRay: 'rgba(208,194,178,0.40)', barbel: '#cf9676',
       patches: [
-        { seg: 1.6, side: 0.0, rx: 1.65, ry: 0.92, col: '#d9381e' },
-        { seg: 4.8, side: 0.16, rx: 2.35, ry: 1.05, col: '#cc2f19' },
-        { seg: 8.8, side: -0.14, rx: 1.85, ry: 0.78, col: '#d9381e' },
-        { seg: 11.4, side: 0.05, rx: 1.15, ry: 0.45, col: '#c42914' }
+        { seg: 1.9, side: 0.0, rx: 1.9, ry: 1.05, rgb: [216, 54, 28] },
+        { seg: 6.2, side: 0.14, rx: 2.7, ry: 1.12, rgb: [204, 44, 22] },
+        { seg: 11.2, side: -0.10, rx: 2.0, ry: 0.82, rgb: [214, 52, 26] }
       ]
     },
-    { // 1: 山吹黄金 Yamabuki Ogon (Metallic Gold)
-      base: '#f0be4a', belly: '#b87d1c', scaleCol: 'rgba(255,244,196,0.42)',
-      finBase: [252, 218, 126], finRay: 'rgba(218,162,56,0.52)', barbel: '#e09d30',
+    { // 山吹黄金 Yamabuki Ogon
+      base: '#e8b648', scaleCol: 'rgba(255,244,196,0.38)',
+      finRGB: [246, 210, 122], finRay: 'rgba(196,144,44,0.46)', barbel: '#d6962c',
       patches: [
-        { seg: 2.8, side: 0.0, rx: 2.4, ry: 0.72, col: 'rgba(255,232,146,0.48)' },
-        { seg: 7.2, side: 0.0, rx: 2.8, ry: 0.62, col: 'rgba(224,146,24,0.34)' }
+        { seg: 3.8, side: 0.0, rx: 3.0, ry: 0.82, rgb: [255, 226, 138] },
+        { seg: 9.2, side: 0.0, rx: 3.2, ry: 0.68, rgb: [216, 140, 26] }
       ]
     },
-    { // 2: 丹顶 Tancho (Snow Ivory + Crimson Crown)
-      base: '#f7f6f2', belly: '#cfd4da', scaleCol: 'rgba(202,210,220,0.30)',
-      finBase: [248, 250, 254], finRay: 'rgba(206,214,224,0.46)', barbel: '#e2a692',
+    { // 丹顶 Tancho
+      base: '#f5f4ef', scaleCol: 'rgba(196,204,214,0.26)',
+      finRGB: [246, 248, 252], finRay: 'rgba(194,204,216,0.40)', barbel: '#d8a28e',
       patches: [
-        { seg: 1.35, side: 0.0, rx: 0.95, ry: 0.78, col: '#d6281c' }
+        { seg: 1.55, side: 0.0, rx: 1.02, ry: 0.86, rgb: [214, 38, 26] }
       ]
     },
-    { // 3: 大正三色 Taisho Sanke (Porcelain + Crimson + Sumi Ink)
-      base: '#f5f1e8', belly: '#d2ccc2', scaleCol: 'rgba(204,196,184,0.26)',
-      finBase: [250, 245, 236], finRay: 'rgba(180,174,166,0.44)', barbel: '#c88868',
+    { // 大正三色 Taisho Sanke
+      base: '#f3efe6', scaleCol: 'rgba(196,188,176,0.24)',
+      finRGB: [248, 242, 234], finRay: 'rgba(176,168,158,0.40)', barbel: '#c28466',
       patches: [
-        { seg: 2.2, side: -0.1, rx: 1.9, ry: 0.96, col: '#d63b1e' },
-        { seg: 6.4, side: 0.14, rx: 2.2, ry: 0.92, col: '#ce3318' },
-        { seg: 4.3, side: 0.28, rx: 0.95, ry: 0.56, col: '#1c2026' },
-        { seg: 8.6, side: -0.22, rx: 1.05, ry: 0.50, col: '#1c2026' },
-        { seg: 10.8, side: 0.08, rx: 1.15, ry: 0.44, col: '#d63b1e' }
+        { seg: 2.6, side: -0.10, rx: 2.2, ry: 1.02, rgb: [212, 56, 28] },
+        { seg: 7.8, side: 0.14, rx: 2.5, ry: 0.96, rgb: [204, 48, 24] },
+        { seg: 5.2, side: 0.26, rx: 1.05, ry: 0.62, rgb: [26, 30, 36] },
+        { seg: 10.6, side: -0.20, rx: 1.15, ry: 0.54, rgb: [26, 30, 36] },
+        { seg: 13.0, side: 0.06, rx: 1.25, ry: 0.48, rgb: [210, 52, 26] }
       ]
     },
-    { // 4: 昭和三色 Showa (Velvet Ink + Glowing Vermilion + Ivory)
-      base: '#242930', belly: '#12151a', scaleCol: 'rgba(130,142,158,0.22)',
-      finBase: [228, 224, 218], finRay: 'rgba(42,48,56,0.52)', barbel: '#787e88',
+    { // 昭和三色 Showa
+      base: '#242930', scaleCol: 'rgba(130,142,158,0.20)',
+      finRGB: [224, 220, 214], finRay: 'rgba(46,52,60,0.46)', barbel: '#787e88',
       patches: [
-        { seg: 1.9, side: 0.06, rx: 1.7, ry: 0.92, col: '#dd3d1e' },
-        { seg: 4.6, side: -0.18, rx: 1.8, ry: 0.92, col: '#f2ede4' },
-        { seg: 7.4, side: 0.12, rx: 2.1, ry: 0.86, col: '#d8381b' },
-        { seg: 10.2, side: -0.08, rx: 1.5, ry: 0.58, col: '#ede8df' }
+        { seg: 2.2, side: 0.06, rx: 2.0, ry: 0.98, rgb: [218, 58, 28] },
+        { seg: 5.6, side: -0.16, rx: 2.1, ry: 0.96, rgb: [242, 237, 228] },
+        { seg: 9.2, side: 0.12, rx: 2.4, ry: 0.90, rgb: [212, 52, 24] },
+        { seg: 12.6, side: -0.06, rx: 1.7, ry: 0.62, rgb: [238, 233, 224] }
       ]
     },
-    { // 5: 白金 Platinum Ogon (Luminous Pearl Silver)
-      base: '#eef2f6', belly: '#b4c0ce', scaleCol: 'rgba(255,255,255,0.46)',
-      finBase: [238, 246, 255], finRay: 'rgba(182,198,216,0.48)', barbel: '#cad4e0',
+    { // 白金 Platinum Ogon
+      base: '#eaedf2', scaleCol: 'rgba(255,255,255,0.42)',
+      finRGB: [236, 244, 252], finRay: 'rgba(176,192,210,0.44)', barbel: '#c2ccd8',
       patches: [
-        { seg: 3.5, side: 0.0, rx: 2.8, ry: 0.65, col: 'rgba(255,255,255,0.36)' }
+        { seg: 4.5, side: 0.0, rx: 3.4, ry: 0.72, rgb: [255, 255, 255] }
       ]
     }
   ];
 
-  // 16-segment smooth spine anatomical half-width profile of a real Nishikigoi
-  const PROFILE = [0.46, 0.78, 1.02, 1.12, 1.10, 1.02, 0.90, 0.78, 0.65, 0.53, 0.42, 0.32, 0.23, 0.16, 0.11, 0.06];
+  // Continuous 24-segment spine:
+  //   0..17 = sculpted full-bodied Nishikigoi torso tapering to natural fleshy peduncle (0.20)
+  //  17..23 = fluid silk-veil caudal tail fin curving continuously along the real swimming wake!
+  const BODY_N = 18;
+  const TOTAL_N = 24;
+  const BODY_PROFILE = [
+    0.58, 0.88, 1.08, 1.18, 1.20, 1.16, 1.08, 0.97, 0.85,
+    0.73, 0.62, 0.51, 0.42, 0.34, 0.28, 0.24, 0.21, 0.19
+  ];
+  // Caudal tail half-width flare along segments 16..23 (graceful natural rounded Koi fan!)
+  const TAIL_FLARE = [0.19, 0.24, 0.42, 0.68, 0.94, 1.14, 1.22, 1.02];
 
   const allKoi = Array.from({ length: 10 }, (_, idx) => {
-    const a = (idx / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
+    const a = (idx / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
     const x = 0.24 + Math.random() * 0.52;
     const y = 0.24 + Math.random() * 0.52;
-    const depth = 0.72 + (idx % 4) * 0.09; // layered underwater depths
-    const scale = (0.86 + Math.random() * 0.34) * depth;
-    const segs = Array.from({ length: 16 }, (__, j) => ({
-      x: x - Math.cos(a) * j * 0.0068 * scale,
-      y: y - Math.sin(a) * j * 0.0068 * scale
+    const depth = 0.72 + (idx % 4) * 0.09;
+    const scale = (0.86 + Math.random() * 0.32) * depth;
+    const segLen = 0.0056 * scale;
+    const segs = Array.from({ length: TOTAL_N }, (__, j) => ({
+      x: x - Math.cos(a) * j * segLen,
+      y: y - Math.sin(a) * j * segLen
     }));
     return {
       x, y, ang: a,
-      spd: 0.015 + Math.random() * 0.009,
-      baseSpd: 0.015 + Math.random() * 0.009,
+      spd: 0.015 + Math.random() * 0.008,
+      baseSpd: 0.015 + Math.random() * 0.008,
       angVel: 0,
       seed: idx * 2.17 + Math.random() * 3.14,
       phase: Math.random() * Math.PI * 2,
@@ -166,25 +172,17 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       variety: VARIETIES[idx % VARIETIES.length],
       segs,
       rippleCd: 0,
-      bubbleCd: 2.0 + Math.random() * 5.0
+      bubbleCd: 2.4 + Math.random() * 5.0
     };
   });
-
-  // Sort by depth so deeper fish render beneath shallower fish
   allKoi.sort((a, b) => a.depth - b.depth);
 
-  // Rising tiny underwater air bubbles
   const bubbles = [];
-
-  // Floating crimson autumn maple leaves
   const leaves = Array.from({ length: 5 }, () => ({
-    x: 0.12 + Math.random() * 0.76,
-    y: 0.12 + Math.random() * 0.76,
-    ang: Math.random() * Math.PI * 2,
-    spin: (Math.random() - 0.5) * 0.10,
-    vx: 0.0035 + Math.random() * 0.0035,
-    vy: 0.0018 + Math.random() * 0.0025,
-    size: 0.72 + Math.random() * 0.42
+    x: 0.12 + Math.random() * 0.76, y: 0.12 + Math.random() * 0.76,
+    ang: Math.random() * Math.PI * 2, spin: (Math.random() - 0.5) * 0.09,
+    vx: 0.0032 + Math.random() * 0.003, vy: 0.0016 + Math.random() * 0.0022,
+    size: 0.72 + Math.random() * 0.40
   }));
 
   function resize() {
@@ -197,45 +195,41 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   resize();
 
   function drawCover(img) {
-    const sAsp = W / Math.max(1, H);
-    const iAsp = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const sAsp = W / Math.max(1, H), iAsp = img.naturalWidth / Math.max(1, img.naturalHeight);
     let dw = W, dh = H, dx = 0, dy = 0;
     if (sAsp > iAsp) { dh = W / iAsp; dy = (H - dh) * 0.5; }
     else { dw = H * iAsp; dx = (W - dw) * 0.5; }
     ctx.drawImage(img, dx, dy, dw, dh);
   }
 
-  // Draw fan-shaped translucent Nishikigoi fin with delicate radial rays
-  function drawFanFin(x, y, ang, side, len, wid, finRGB, rayCol, shadowOnly) {
+  // Soft rounded translucent Koi pectoral/pelvic paddle fin with delicate radial veins
+  function drawPaddleFin(x, y, ang, side, len, wid, finRGB, rayCol, shadowOnly) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(ang);
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.bezierCurveTo(len * 0.25, side * wid * 0.95, len * 0.78, side * wid * 1.05, len, side * wid * 0.32);
-    ctx.bezierCurveTo(len * 0.92, side * wid * 0.02, len * 0.48, -side * wid * 0.18, 0, -side * wid * 0.12);
+    ctx.bezierCurveTo(len * 0.20, side * wid * 0.85, len * 0.74, side * wid * 1.05, len * 0.96, side * wid * 0.42);
+    ctx.bezierCurveTo(len * 1.04, side * wid * 0.10, len * 0.56, -side * wid * 0.18, 0, -side * wid * 0.10);
     ctx.closePath();
-
     if (shadowOnly) {
-      ctx.fillStyle = 'rgba(0,4,8,0.18)';
+      ctx.fillStyle = 'rgba(0,4,8,0.16)';
       ctx.fill();
       ctx.restore();
       return;
     }
-
-    const g = ctx.createRadialGradient(len * 0.15, side * wid * 0.15, len * 0.05, len * 0.45, side * wid * 0.35, len * 0.95);
-    g.addColorStop(0, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.72)');
-    g.addColorStop(0.65, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.36)');
-    g.addColorStop(1, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.08)');
+    const g = ctx.createRadialGradient(len * 0.12, side * wid * 0.16, 1, len * 0.48, side * wid * 0.36, len * 0.98);
+    g.addColorStop(0, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.62)');
+    g.addColorStop(0.62, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.28)');
+    g.addColorStop(1, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.04)');
     ctx.fillStyle = g;
     ctx.fill();
 
-    // Delicate radial fin bone rays
     ctx.strokeStyle = rayCol;
-    ctx.lineWidth = Math.max(0.6, 0.75 * dpr);
+    ctx.lineWidth = Math.max(0.55, 0.7 * dpr);
     for (let r = 0; r < 7; r++) {
       const f = r / 6;
-      const rx = len * (0.58 + 0.38 * Math.sin(f * Math.PI));
+      const rx = len * (0.56 + 0.38 * Math.sin(f * Math.PI));
       const ry = side * wid * (0.04 + f * 0.72);
       ctx.beginPath();
       ctx.moveTo(len * 0.04, 0);
@@ -245,65 +239,96 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     ctx.restore();
   }
 
-  // Draw forked flowing Nishikigoi caudal tail fin with radial rays
-  function drawTailFin(pts, unit, wag, finRGB, rayCol, shadowOnly) {
-    const base = pts[14], tip = pts[15];
-    const tAng = Math.atan2(tip.y - base.y, tip.x - base.x);
-    const L = unit * 3.4;
-    const Wf = unit * 1.95;
-
-    ctx.save();
-    ctx.translate(base.x, base.y);
-    ctx.rotate(tAng + wag * 0.65);
+  // Continuous Spine-Curved Flowing Silk-Veil Caudal Tail (segments 16..23) — ZERO rigid hinge!
+  function drawFlowingTail(pts, angs, unit, finRGB, rayCol, shadowOnly) {
+    const tPts = [], tLeft = [], tRight = [];
+    for (let j = 0; j < TAIL_FLARE.length; j++) {
+      const idx = 16 + j;
+      const p = pts[idx];
+      const a = angs[idx];
+      const nx = -Math.sin(a), ny = Math.cos(a);
+      const w = TAIL_FLARE[j] * unit * 1.18;
+      tPts.push(p);
+      tLeft.push({ x: p.x + nx * w, y: p.y + ny * w });
+      tRight.push({ x: p.x - nx * w, y: p.y - ny * w });
+    }
+    // Gentle curved fork notch inset between left & right silk tips
+    const notch = tPts[5];
 
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    // Upper lobe
-    ctx.bezierCurveTo(L * 0.35, -Wf * 0.45, L * 0.78, -Wf * 1.05, L * 1.05, -Wf * 0.82);
-    ctx.bezierCurveTo(L * 1.08, -Wf * 0.42, L * 0.78, -Wf * 0.16, L * 0.62, 0);
-    // Lower lobe
-    ctx.bezierCurveTo(L * 0.78, Wf * 0.16, L * 1.08, Wf * 0.42, L * 1.05, Wf * 0.82);
-    ctx.bezierCurveTo(L * 0.78, Wf * 1.05, L * 0.35, Wf * 0.45, 0, 0);
+    ctx.moveTo(tLeft[0].x, tLeft[0].y);
+    for (let j = 0; j < tLeft.length - 1; j++) {
+      const mx = (tLeft[j].x + tLeft[j + 1].x) * 0.5;
+      const my = (tLeft[j].y + tLeft[j + 1].y) * 0.5;
+      ctx.quadraticCurveTo(tLeft[j].x, tLeft[j].y, mx, my);
+    }
+    const tipL = tLeft[tLeft.length - 1];
+    const tipR = tRight[tRight.length - 1];
+    ctx.lineTo(tipL.x, tipL.y);
+    // Soft rounded silk fork curve back through center notch to right lobe tip
+    ctx.quadraticCurveTo(
+      (tipL.x + notch.x) * 0.5 + (tPts[6].x - notch.x) * 0.45,
+      (tipL.y + notch.y) * 0.5 + (tPts[6].y - notch.y) * 0.45,
+      notch.x, notch.y
+    );
+    ctx.quadraticCurveTo(
+      (tipR.x + notch.x) * 0.5 + (tPts[6].x - notch.x) * 0.45,
+      (tipR.y + notch.y) * 0.5 + (tPts[6].y - notch.y) * 0.45,
+      tipR.x, tipR.y
+    );
+    for (let j = tRight.length - 1; j > 0; j--) {
+      const mx = (tRight[j].x + tRight[j - 1].x) * 0.5;
+      const my = (tRight[j].y + tRight[j - 1].y) * 0.5;
+      ctx.quadraticCurveTo(tRight[j].x, tRight[j].y, mx, my);
+    }
+    ctx.lineTo(tRight[0].x, tRight[0].y);
     ctx.closePath();
 
     if (shadowOnly) {
-      ctx.fillStyle = 'rgba(0,4,8,0.22)';
+      ctx.fillStyle = 'rgba(0,4,8,0.18)';
       ctx.fill();
-      ctx.restore();
       return;
     }
 
-    const g = ctx.createLinearGradient(0, 0, L * 1.05, 0);
-    g.addColorStop(0, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.78)');
-    g.addColorStop(0.55, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.42)');
-    g.addColorStop(1, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.08)');
+    const g = ctx.createLinearGradient(tPts[0].x, tPts[0].y, tPts[7].x, tPts[7].y);
+    g.addColorStop(0.0, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.74)');
+    g.addColorStop(0.45, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.38)');
+    g.addColorStop(0.85, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.14)');
+    g.addColorStop(1.0, 'rgba(' + finRGB[0] + ',' + finRGB[1] + ',' + finRGB[2] + ',0.02)');
     ctx.fillStyle = g;
     ctx.fill();
 
-    // 11 fine flowing tail rays
+    // 11 curved silk tail rays organically following the bent centerline
     ctx.strokeStyle = rayCol;
-    ctx.lineWidth = Math.max(0.6, 0.75 * dpr);
+    ctx.lineWidth = Math.max(0.55, 0.72 * dpr);
     for (let r = -5; r <= 5; r++) {
-      const f = r / 5;
-      const reach = L * (0.62 + 0.38 * Math.abs(f));
-      const spread = Wf * f * 0.76;
+      const f = r / 5; // -1..1 across lobes
+      const midIdx = 4;
+      const endIdx = Math.abs(f) < 0.25 ? 5 : 7;
+      const endFrac = f;
+      const mPt = {
+        x: tPts[midIdx].x + (tLeft[midIdx].x - tPts[midIdx].x) * endFrac * 0.85,
+        y: tPts[midIdx].y + (tLeft[midIdx].y - tPts[midIdx].y) * endFrac * 0.85
+      };
+      const ePt = {
+        x: tPts[endIdx].x + (tLeft[endIdx].x - tPts[endIdx].x) * endFrac * 0.92,
+        y: tPts[endIdx].y + (tLeft[endIdx].y - tPts[endIdx].y) * endFrac * 0.92
+      };
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(reach * 0.55, spread * 0.55 + wag * unit * 0.4, reach, spread);
+      ctx.moveTo(tPts[0].x, tPts[0].y);
+      ctx.quadraticCurveTo(mPt.x, mPt.y, ePt.x, ePt.y);
       ctx.stroke();
     }
-    ctx.restore();
   }
 
   function traceSmoothBody(pts, left, right, headAng, unit) {
     ctx.beginPath();
-    const snoutX = pts[0].x + Math.cos(headAng) * unit * 0.68;
-    const snoutY = pts[0].y + Math.sin(headAng) * unit * 0.68;
+    const snoutX = pts[0].x + Math.cos(headAng) * unit * 0.66;
+    const snoutY = pts[0].y + Math.sin(headAng) * unit * 0.66;
     ctx.moveTo(snoutX, snoutY);
-    // Smooth rounded Nishikigoi snout & quadratic Bezier along left flank
     ctx.quadraticCurveTo(
-      pts[0].x + Math.cos(headAng + 0.85) * unit * 0.82,
-      pts[0].y + Math.sin(headAng + 0.85) * unit * 0.82,
+      pts[0].x + Math.cos(headAng + 0.85) * unit * 0.86,
+      pts[0].y + Math.sin(headAng + 0.85) * unit * 0.86,
       left[0].x, left[0].y
     );
     for (let i = 0; i < left.length - 1; i++) {
@@ -311,75 +336,76 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       const my = (left[i].y + left[i + 1].y) * 0.5;
       ctx.quadraticCurveTo(left[i].x, left[i].y, mx, my);
     }
-    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-    // Smooth quadratic Bezier back along right flank
+    ctx.lineTo(left[left.length - 1].x, left[left.length - 1].y);
+    ctx.lineTo(right[right.length - 1].x, right[right.length - 1].y);
     for (let i = right.length - 1; i > 0; i--) {
       const mx = (right[i].x + right[i - 1].x) * 0.5;
       const my = (right[i].y + right[i - 1].y) * 0.5;
       ctx.quadraticCurveTo(right[i].x, right[i].y, mx, my);
     }
     ctx.quadraticCurveTo(
-      pts[0].x + Math.cos(headAng - 0.85) * unit * 0.82,
-      pts[0].y + Math.sin(headAng - 0.85) * unit * 0.82,
+      pts[0].x + Math.cos(headAng - 0.85) * unit * 0.86,
+      pts[0].y + Math.sin(headAng - 0.85) * unit * 0.86,
       snoutX, snoutY
     );
     ctx.closePath();
   }
 
   function drawKoi(k, shadowOnly, waterRGB) {
-    const unit = Math.min(W, H) * 0.0112 * k.scale;
+    const unit = Math.min(W, H) * 0.0110 * k.scale;
     const shDist = unit * (1.5 + k.depth * 2.2);
     const pts = k.segs.map(s => ({
       x: s.x * W + (shadowOnly ? shDist * 0.85 : 0),
       y: s.y * H + (shadowOnly ? shDist * 1.15 : 0)
     }));
 
-    const left = [], right = [], angs = [];
+    const angs = [];
     for (let i = 0; i < pts.length; i++) {
       const p0 = pts[Math.max(0, i - 1)];
       const p1 = pts[Math.min(pts.length - 1, i + 1)];
-      const a = Math.atan2(p0.y - p1.y, p0.x - p1.x); // forward tangent
-      angs.push(a);
-      const nx = -Math.sin(a), ny = Math.cos(a);
-      const w = PROFILE[i] * unit * 1.15;
+      angs.push(Math.atan2(p0.y - p1.y, p0.x - p1.x));
+    }
+    const left = [], right = [];
+    for (let i = 0; i < BODY_N; i++) {
+      const nx = -Math.sin(angs[i]), ny = Math.cos(angs[i]);
+      const w = BODY_PROFILE[i] * unit * 1.12;
       left.push({ x: pts[i].x + nx * w, y: pts[i].y + ny * w });
       right.push({ x: pts[i].x - nx * w, y: pts[i].y - ny * w });
     }
     const headAng = angs[0];
     const v = k.variety;
 
-    // 1. Pectoral fins (segment 3) & Pelvic fins (segment 7)
-    const finSwing = Math.sin(k.phase) * 0.10;
+    // 1. Pectoral & Pelvic paddle fins
+    const finSwing = Math.sin(k.phase) * 0.09;
     for (const side of [-1, 1]) {
-      drawFanFin(pts[3].x, pts[3].y, angs[3] + side * (1.88 + finSwing * side), side,
-                 unit * 3.15, unit * 1.55, v.finBase, v.finRay, shadowOnly);
-      drawFanFin(pts[7].x, pts[7].y, angs[7] + side * (2.18 - finSwing * 0.4 * side), side,
-                 unit * 1.65, unit * 0.82, v.finBase, v.finRay, shadowOnly);
+      drawPaddleFin(pts[3].x, pts[3].y, angs[3] + side * (1.92 + finSwing * side), side,
+                    unit * 3.1, unit * 1.55, v.finRGB, v.finRay, shadowOnly);
+      drawPaddleFin(pts[8].x, pts[8].y, angs[8] + side * (2.22 - finSwing * 0.4 * side), side,
+                    unit * 1.65, unit * 0.82, v.finRGB, v.finRay, shadowOnly);
     }
 
-    // 2. Caudal (tail) fin — calm graceful sweep
-    const wag = Math.sin(k.phase - 2.3) * 0.22;
-    drawTailFin(pts, unit, wag, v.finBase, v.finRay, shadowOnly);
+    // 2. Continuous spine-curved flowing silk-veil caudal tail (seamlessly emerges from peduncle!)
+    drawFlowingTail(pts, angs, unit, v.finRGB, v.finRay, shadowOnly);
 
-    // 3. Delicate Koi Barbels (whiskers) near snout
+    // 3. Delicate Koi Barbels near rounded snout
     if (!shadowOnly) {
       ctx.strokeStyle = v.barbel;
       ctx.lineWidth = Math.max(0.7, 0.9 * dpr);
       ctx.lineCap = 'round';
       for (const side of [-1, 1]) {
-        const bx = pts[0].x + Math.cos(headAng + side * 0.55) * unit * 0.72;
-        const by = pts[0].y + Math.sin(headAng + side * 0.55) * unit * 0.72;
-        const tipX = bx + Math.cos(headAng + side * (1.15 + Math.sin(k.phase) * 0.08)) * unit * 0.85;
-        const tipY = by + Math.sin(headAng + side * (1.15 + Math.sin(k.phase) * 0.08)) * unit * 0.85;
+        const bx = pts[0].x + Math.cos(headAng + side * 0.55) * unit * 0.68;
+        const by = pts[0].y + Math.sin(headAng + side * 0.55) * unit * 0.68;
+        const tipX = bx + Math.cos(headAng + side * 1.18) * unit * 0.78;
+        const tipY = by + Math.sin(headAng + side * 1.18) * unit * 0.78;
         ctx.beginPath();
         ctx.moveTo(bx, by);
-        ctx.quadraticCurveTo((bx + tipX) * 0.5 + Math.cos(headAng) * unit * 0.25,
-                             (by + tipY) * 0.5 + Math.sin(headAng) * unit * 0.25, tipX, tipY);
+        ctx.quadraticCurveTo((bx + tipX) * 0.5 + Math.cos(headAng) * unit * 0.2,
+                             (by + tipY) * 0.5 + Math.sin(headAng) * unit * 0.2, tipX, tipY);
         ctx.stroke();
       }
     }
 
-    // 4. Main sculpted smooth-spline body
+    // 4. Sculpted smooth-spline torso
     traceSmoothBody(pts, left, right, headAng, unit);
     if (shadowOnly) {
       ctx.fillStyle = 'rgba(0,4,8,' + (0.20 + k.depth * 0.14).toFixed(2) + ')';
@@ -387,115 +413,113 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       return;
     }
 
-    // Base body gradient (bright dorsal crown -> softer shadowed flanks)
     ctx.fillStyle = v.base;
     ctx.fill();
 
-    // Clip markings, scales & 3D cylindrical shading inside body contour
     ctx.save();
     ctx.clip();
 
-    // Organic feathered multi-lobe pigment patches
+    // Soft feathered hand-painted Nishikigoi markings (radial-feathered edges, never flat stickers!)
     for (let p = 0; p < v.patches.length; p++) {
       const pa = v.patches[p];
-      const si = Math.min(pts.length - 1, Math.floor(pa.seg));
+      const si = Math.min(BODY_N - 2, Math.floor(pa.seg));
       const sf = pa.seg - si;
-      const pA = pts[si], pB = pts[Math.min(pts.length - 1, si + 1)];
-      const px = pA.x + (pB.x - pA.x) * sf;
-      const py = pA.y + (pB.y - pA.y) * sf;
+      const px = pts[si].x + (pts[si + 1].x - pts[si].x) * sf;
+      const py = pts[si].y + (pts[si + 1].y - pts[si].y) * sf;
       const a = angs[si];
       const nx = -Math.sin(a), ny = Math.cos(a);
       const cx = px + nx * pa.side * unit * 1.1;
       const cy = py + ny * pa.side * unit * 1.1;
+      const rgb = pa.rgb;
 
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(a);
-      ctx.fillStyle = pa.col;
-      // 3 organically offset lobes create natural hand-painted ink/vermilion edges
-      ctx.beginPath();
-      ctx.ellipse(0, 0, pa.rx * unit, pa.ry * unit, 0.08, 0, Math.PI * 2);
-      ctx.ellipse(pa.rx * unit * 0.35, pa.ry * unit * 0.22, pa.rx * unit * 0.62, pa.ry * unit * 0.66, -0.25, 0, Math.PI * 2);
-      ctx.ellipse(-pa.rx * unit * 0.32, -pa.ry * unit * 0.18, pa.rx * unit * 0.58, pa.ry * unit * 0.62, 0.3, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.scale(pa.rx / Math.max(0.1, pa.ry), 1.0);
+      const R = pa.ry * unit * 1.18;
+      const pg = ctx.createRadialGradient(0, 0, R * 0.15, 0, 0, R);
+      pg.addColorStop(0.0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.95)');
+      pg.addColorStop(0.72, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.88)');
+      pg.addColorStop(0.92, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.38)');
+      pg.addColorStop(1.0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
 
-    // Delicate overlapping diamond scale lattice along mid-body (segments 3..12)
+    // Curved shimmering diamond scale lattice along segments 4..14
     ctx.strokeStyle = v.scaleCol;
     ctx.lineWidth = Math.max(0.55, 0.72 * dpr);
-    for (let s = 3; s <= 12; s++) {
-      const a = angs[s];
-      const nx = -Math.sin(a), ny = Math.cos(a);
-      const halfW = PROFILE[s] * unit * 1.02;
-      const rows = s < 8 ? 5 : 3;
-      const scR = unit * 0.36;
+    for (let s = 4; s <= 14; s++) {
+      const a = angs[s], nx = -Math.sin(a), ny = Math.cos(a);
+      const halfW = BODY_PROFILE[s] * unit * 0.98;
+      const rows = s < 10 ? 5 : 3;
+      const scR = unit * 0.34;
       for (let r = 0; r < rows; r++) {
-        const frac = rows === 1 ? 0 : (r / (rows - 1) * 2 - 1) * 0.78;
+        const frac = rows === 1 ? 0 : (r / (rows - 1) * 2 - 1) * 0.74;
         const sx = pts[s].x + nx * halfW * frac;
         const sy = pts[s].y + ny * halfW * frac;
         ctx.beginPath();
-        ctx.arc(sx, sy, scR, a + Math.PI * 0.62, a + Math.PI * 1.38);
+        ctx.arc(sx, sy, scR, a + Math.PI * 0.64, a + Math.PI * 1.36);
         ctx.stroke();
       }
     }
 
-    // Subtle operculum (gill-plate) crescent arcs behind the head
-    ctx.strokeStyle = 'rgba(20,24,30,0.16)';
+    // Subtle gill-plate crescent shading behind head
+    ctx.strokeStyle = 'rgba(18,22,28,0.15)';
     ctx.lineWidth = Math.max(0.8, 1.0 * dpr);
     for (const side of [-1, 1]) {
       ctx.beginPath();
-      ctx.arc(pts[2].x + Math.cos(angs[2]) * unit * 0.55,
-              pts[2].y + Math.sin(angs[2]) * unit * 0.55,
-              unit * 0.95, angs[2] + side * 1.9, angs[2] + side * 2.6, side < 0);
+      ctx.arc(pts[2].x + Math.cos(angs[2]) * unit * 0.5, pts[2].y + Math.sin(angs[2]) * unit * 0.5,
+              unit * 0.98, angs[2] + side * 1.9, angs[2] + side * 2.6, side < 0);
       ctx.stroke();
     }
 
-    // 3D Cylindrical cross-body wrap shading (ambient occlusion on flanks + wet dorsal gleam)
-    const shadeGrad = ctx.createLinearGradient(left[3].x, left[3].y, right[3].x, right[3].y);
+    // 3D cylindrical wet-body shading
+    const shadeGrad = ctx.createLinearGradient(left[4].x, left[4].y, right[4].x, right[4].y);
     shadeGrad.addColorStop(0.0, 'rgba(8,14,18,0.34)');
-    shadeGrad.addColorStop(0.24, 'rgba(255,255,255,0.06)');
-    shadeGrad.addColorStop(0.46, 'rgba(255,252,244,0.22)');
+    shadeGrad.addColorStop(0.24, 'rgba(255,255,255,0.05)');
+    shadeGrad.addColorStop(0.47, 'rgba(255,252,244,0.22)');
     shadeGrad.addColorStop(0.76, 'rgba(10,16,22,0.08)');
-    shadeGrad.addColorStop(1.0, 'rgba(6,10,14,0.40)');
+    shadeGrad.addColorStop(1.0, 'rgba(6,10,14,0.38)');
     ctx.fillStyle = shadeGrad;
     ctx.fill();
 
-    // Subtle underwater depth immersion tint (deeper koi blend slightly into pond color)
-    const veilAlpha = Math.max(0, (1.0 - k.depth) * 0.45);
+    // Subtle depth water immersion veil
+    const veilAlpha = Math.max(0, (1.0 - k.depth) * 0.44);
     if (veilAlpha > 0.01) {
       ctx.fillStyle = 'rgba(' + waterRGB[0] + ',' + waterRGB[1] + ',' + waterRGB[2] + ',' + veilAlpha.toFixed(3) + ')';
       ctx.fill();
     }
     ctx.restore();
 
-    // 5. Undulating translucent dorsal fin along spine centerline (segments 4..10)
+    // 5. Undulating translucent dorsal fin along spine ridge (segments 5..12)
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(pts[4].x, pts[4].y);
-    for (let s = 4; s <= 10; s++) {
+    ctx.moveTo(pts[5].x, pts[5].y);
+    for (let s = 5; s <= 12; s++) {
       const a = angs[s];
-      const swayOff = Math.sin(k.phase - s * 0.42) * unit * 0.42;
+      const swayOff = Math.sin(k.phase - s * 0.34) * unit * 0.32;
       ctx.lineTo(pts[s].x - Math.sin(a) * swayOff, pts[s].y + Math.cos(a) * swayOff);
     }
-    for (let s = 10; s >= 4; s--) ctx.lineTo(pts[s].x, pts[s].y);
+    for (let s = 12; s >= 5; s--) ctx.lineTo(pts[s].x, pts[s].y);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(' + v.finBase[0] + ',' + v.finBase[1] + ',' + v.finBase[2] + ',0.38)';
+    ctx.fillStyle = 'rgba(' + v.finRGB[0] + ',' + v.finRGB[1] + ',' + v.finRGB[2] + ',0.32)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
-    ctx.lineWidth = Math.max(0.7, 0.9 * dpr);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = Math.max(0.65, 0.85 * dpr);
     ctx.stroke();
     ctx.restore();
 
-    // 6. Golden-rimmed expressive Koi eyes with tiny catchlight
+    // 6. Expressive golden-rimmed Koi eyes with glossy catchlight
     for (const side of [-1, 1]) {
-      const ex = pts[1].x + Math.cos(headAng) * unit * 0.25 - Math.sin(headAng) * side * unit * 0.72;
-      const ey = pts[1].y + Math.sin(headAng) * unit * 0.25 + Math.cos(headAng) * side * unit * 0.72;
+      const ex = pts[1].x + Math.cos(headAng) * unit * 0.16 - Math.sin(headAng) * side * unit * 0.76;
+      const ey = pts[1].y + Math.sin(headAng) * unit * 0.16 + Math.cos(headAng) * side * unit * 0.76;
       ctx.fillStyle = 'rgba(218,186,120,0.88)';
       ctx.beginPath(); ctx.arc(ex, ey, unit * 0.22, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#0d1117';
       ctx.beginPath(); ctx.arc(ex, ey, unit * 0.15, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillStyle = 'rgba(255,255,255,0.84)';
       ctx.beginPath(); ctx.arc(ex - unit * 0.04, ey - unit * 0.05, unit * 0.055, 0, Math.PI * 2); ctx.fill();
     }
   }
@@ -505,11 +529,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     ctx.save();
     ctx.translate(lf.x * W, lf.y * H);
     ctx.rotate(lf.ang);
-    ctx.fillStyle = 'rgba(0,0,0,0.26)';
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
     ctx.beginPath(); ctx.ellipse(s * 0.45, s * 0.55, s * 0.85, s * 0.58, 0, 0, Math.PI * 2); ctx.fill();
     const g = ctx.createRadialGradient(0, 0, 1, 0, 0, s * 1.25);
-    g.addColorStop(0, '#cf3a24');
-    g.addColorStop(1, '#7a1810');
+    g.addColorStop(0, '#cf3a24'); g.addColorStop(1, '#7a1810');
     ctx.fillStyle = g;
     ctx.beginPath();
     for (let i = 0; i < 5; i++) {
@@ -519,8 +542,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       const midA = a + 0.29;
       ctx.lineTo(Math.cos(midA) * s * 0.25, Math.sin(midA) * s * 0.25);
     }
-    ctx.closePath();
-    ctx.fill();
+    ctx.closePath(); ctx.fill();
     ctx.restore();
   }
 
@@ -553,31 +575,28 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     rainTimer -= dt;
     if ((audio.active && audio.beat > 0.45) || rainTimer <= 0) {
       dropWave(0.18 + Math.random() * 0.64, 0.18 + Math.random() * 0.64, 2, audio.active ? 1.4 : 0.82);
-      rainTimer = 2.6 + Math.random() * 3.4;
+      rainTimer = 2.8 + Math.random() * 3.5;
     }
 
-    // Update Koi kinematics — serene, stately Zen inertia & wide graceful arcs
+    // Update Koi with serene Zen inertia & continuous 24-segment wake-following spine
     for (let i = 0; i < count; i++) {
       const k = allKoi[i];
-      // Slow smooth harmonic wander (zero per-frame jitter)
-      let desiredTurn = Math.sin(t * 0.24 + k.seed) * 0.18 + Math.cos(t * 0.11 + k.seed * 1.7) * 0.12;
-      // Gentle stroke-and-glide speed modulation
-      const glide = 0.86 + 0.18 * (0.5 + 0.5 * Math.sin(k.phase * 0.5));
+      let desiredTurn = Math.sin(t * 0.22 + k.seed) * 0.16 + Math.cos(t * 0.10 + k.seed * 1.7) * 0.11;
+      const glide = 0.88 + 0.16 * (0.5 + 0.5 * Math.sin(k.phase * 0.5));
       let targetSpd = k.baseSpd * glide;
 
-      // Soft wide turn back toward open water center
-      if (k.x < 0.19 || k.x > 0.81 || k.y < 0.19 || k.y > 0.81) {
+      if (k.x < 0.20 || k.x > 0.80 || k.y < 0.20 || k.y > 0.80) {
         const toCenter = Math.atan2(0.5 - k.y, 0.5 - k.x);
         const diff = Math.atan2(Math.sin(toCenter - k.ang), Math.cos(toCenter - k.ang));
-        desiredTurn += Math.max(-0.65, Math.min(0.65, diff * 0.72));
+        desiredTurn += Math.max(-0.58, Math.min(0.58, diff * 0.68));
       }
       if (feedPt) {
         const dx = feedPt.x - k.x, dy = feedPt.y - k.y, dist = Math.hypot(dx, dy);
         if (dist > 0.08 && dist < 0.50) {
           const aim = Math.atan2(dy, dx);
           const diff = Math.atan2(Math.sin(aim - k.ang), Math.cos(aim - k.ang));
-          desiredTurn = Math.max(-0.70, Math.min(0.70, diff * 0.75));
-          targetSpd = k.baseSpd * 1.25;
+          desiredTurn = Math.max(-0.65, Math.min(0.65, diff * 0.72));
+          targetSpd = k.baseSpd * 1.24;
         }
       }
       if (rippleOn && ptr.active && !feedPt) {
@@ -585,40 +604,37 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
         if (dist < 0.11 && dist > 0.001) {
           const away = Math.atan2(dy, dx);
           const diff = Math.atan2(Math.sin(away - k.ang), Math.cos(away - k.ang));
-          desiredTurn = Math.max(-0.85, Math.min(0.85, diff * 0.95));
-          targetSpd = k.baseSpd * 1.35;
+          desiredTurn = Math.max(-0.80, Math.min(0.80, diff * 0.90));
+          targetSpd = k.baseSpd * 1.32;
         }
       }
 
-      // Smooth heavy angular & linear momentum (real Nishikigoi inertia)
-      k.angVel += (desiredTurn - k.angVel) * Math.min(1, dt * 1.8);
-      k.spd += (targetSpd - k.spd) * Math.min(1, dt * 1.6);
+      k.angVel += (desiredTurn - k.angVel) * Math.min(1, dt * 1.7);
+      k.spd += (targetSpd - k.spd) * Math.min(1, dt * 1.5);
       k.ang += k.angVel * dt * speed;
-      k.phase += dt * (2.0 + k.spd * 42) * speed;
+      k.phase += dt * (1.85 + k.spd * 38) * speed;
       k.x = Math.max(0.06, Math.min(0.94, k.x + Math.cos(k.ang) * k.spd * dt * speed));
       k.y = Math.max(0.06, Math.min(0.94, k.y + Math.sin(k.ang) * k.spd * dt * speed));
 
-      // 16-segment calm kinematic spine follow (steady head, gentle trailing sway)
-      const segLen = 0.0068 * k.scale;
+      // Continuous 24-segment spine follow (body + trailing silk tail share one fluid wave!)
+      const segLen = 0.0056 * k.scale;
       k.segs[0].x = k.x; k.segs[0].y = k.y;
-      for (let s = 1; s < k.segs.length; s++) {
+      for (let s = 1; s < TOTAL_N; s++) {
         const prev = k.segs[s - 1], cur = k.segs[s];
         const a = Math.atan2(cur.y - prev.y, cur.x - prev.x);
-        const swayFactor = Math.max(0, (s - 2) / 14);
-        const sway = Math.sin(k.phase - s * 0.34) * 0.0022 * swayFactor;
+        const swayFactor = Math.max(0, (s - 3) / (TOTAL_N - 3));
+        const swayAmp = s >= BODY_N ? 0.0016 : 0.0012;
+        const sway = Math.sin(k.phase - s * 0.28) * swayAmp * swayFactor * swayFactor;
         cur.x = prev.x + Math.cos(a) * segLen - Math.sin(a) * sway;
         cur.y = prev.y + Math.sin(a) * segLen + Math.cos(a) * sway;
       }
 
       k.rippleCd -= dt;
-      if (k.rippleCd <= 0 && k.spd > k.baseSpd * 1.20) {
-        dropWave(k.x, k.y, 1, 0.32);
-        k.rippleCd = 0.40;
-      }
+      if (k.rippleCd <= 0 && k.spd > k.baseSpd * 1.18) { dropWave(k.x, k.y, 1, 0.30); k.rippleCd = 0.42; }
       k.bubbleCd -= dt;
       if (k.bubbleCd <= 0 && bubbles.length < 16) {
         bubbles.push({ x: k.x + Math.cos(k.ang) * 0.01, y: k.y + Math.sin(k.ang) * 0.01, r: 1.2, life: 1.0 });
-        k.bubbleCd = 4.0 + Math.random() * 6.0;
+        k.bubbleCd = 4.2 + Math.random() * 6.0;
       }
     }
 
@@ -651,38 +667,30 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     if (bgReady) drawCover(bgImg);
     else { ctx.fillStyle = '#0c1214'; ctx.fillRect(0, 0, W, H); }
 
-    // Shadows first, then depth-sorted Koi
     for (let i = 0; i < count; i++) drawKoi(allKoi[i], true, mood.water);
     for (let i = 0; i < count; i++) drawKoi(allKoi[i], false, mood.water);
 
-    // Subtle rising pond bubbles
     for (let i = bubbles.length - 1; i >= 0; i--) {
       const b = bubbles[i];
-      b.life -= dt * 0.45;
-      b.r += dt * 2.2;
-      b.y -= dt * 0.008;
+      b.life -= dt * 0.45; b.r += dt * 2.2; b.y -= dt * 0.008;
       if (b.life <= 0) { bubbles.splice(i, 1); continue; }
       ctx.strokeStyle = 'rgba(235,248,255,' + (b.life * 0.45).toFixed(3) + ')';
       ctx.lineWidth = Math.max(0.8, 1.0 * dpr);
       ctx.beginPath(); ctx.arc(b.x * W, b.y * H, b.r * dpr, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // Dappled water caustics
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 6; i++) {
       const cx = W * (0.2 + 0.6 * (0.5 + 0.5 * Math.sin(t * 0.22 + i * 1.4)));
       const cy = H * (0.2 + 0.6 * (0.5 + 0.5 * Math.cos(t * 0.18 + i * 1.9)));
       const rad = Math.min(W, H) * (0.18 + 0.06 * Math.sin(t * 0.5 + i));
       const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-      cg.addColorStop(0, mood.caustics);
-      cg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = cg;
-      ctx.fillRect(0, 0, W, H);
+      cg.addColorStop(0, mood.caustics); cg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
     }
     ctx.globalCompositeOperation = 'source-over';
 
-    ctx.fillStyle = mood.tint;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = mood.tint; ctx.fillRect(0, 0, W, H);
 
     for (let i = 0; i < leaves.length; i++) {
       const lf = leaves[i];

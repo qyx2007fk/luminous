@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#020604;font-family:"SF Mono","Cascadia Code","JetBrains Mono","Menlo",monospace}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const THEMES = [
+    { bg: '#020704', head: '#e6fff0', main: [46, 232, 118], glow: 'rgba(60,255,140,' }, // 经典黑客绿
+    { bg: '#02060b', head: '#e8fbff', main: [56, 212, 248], glow: 'rgba(80,224,255,' }, // 赛博冰蓝
+    { bg: '#080502', head: '#fff6e0', main: [248, 178, 62], glow: 'rgba(255,186,74,' }, // 琥珀终端
+    { bg: '#08030c', head: '#ffe8fa', main: [228, 98, 255], glow: 'rgba(232,108,255,' } // 霓虹紫罗兰
+  ];
+  const CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン';
+
+  let props = { theme: '0', density: '70', mouse: '1', _clock: '1', _music: '1' };
+  let speed = 1, maxFps = 60, quality = 1.5, paused = false;
+  let ptr = { x: 0.5, y: 0.5, active: false, down: false, wasDown: false };
+  let audio = { bass: 0, beat: 0, active: false };
+  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
+
+  let streams = [];
+  const pulses = [];
+
+  function reportSchema() {
+    parent.postMessage({
+      type: 'luminous:schema',
+      interactive: true,
+      controls: [
+        { id: 'theme', label: '终端配色', type: 'select', options: ['经典绿', '赛博蓝', '琥珀金', '霓虹紫'], default: '0' },
+        { id: 'density', label: '代码密度', type: 'slider', min: 25, max: 100, default: '70' },
+        { id: 'mouse', label: '引力扰动', type: 'toggle', default: '1' },
+        { id: '_clock', label: '桌面时钟', type: 'select', options: ['关闭', '极简', '纤细', '大字'], default: '1' },
+        { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
+      ]
+    }, '*');
+  }
+
+  function rebuildStreams() {
+    streams = [];
+    const colW = Math.max(14, Math.round(18 * dpr));
+    const cols = Math.ceil(W / colW) + 2;
+    for (let i = 0; i < cols; i++) {
+      const layer = (i % 3 === 0) ? 2 : (i % 2 === 0 ? 1 : 0); // 0 far, 1 mid, 2 near
+      const len = 10 + Math.floor(Math.random() * 18);
+      const glyphs = Array.from({ length: len }, () => CHARS[Math.floor(Math.random() * CHARS.length)]);
+      streams.push({
+        x: i * colW,
+        y: Math.random() * H * 1.4 - H * 0.4,
+        layer,
+        size: (layer === 0 ? 11 : layer === 1 ? 14 : 18) * dpr,
+        spd: (layer === 0 ? 55 : layer === 1 ? 105 : 170) * dpr * (0.75 + Math.random() * 0.5),
+        glyphs,
+        mutTimer: Math.random() * 0.2
+      });
+    }
+  }
+
+  function resize() {
+    dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
+    W = Math.max(1, Math.floor(innerWidth * dpr));
+    H = Math.max(1, Math.floor(innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+    rebuildStreams();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    if (paused) return;
+    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
+    const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    t += dt * speed;
+
+    const theme = THEMES[Math.max(0, Math.min(THEMES.length - 1, parseInt(props.theme || '0', 10) || 0))];
+    const dens = (parseFloat(props.density || '70') || 70) / 100;
+    const mouseOn = props.mouse !== '0';
+
+    if (mouseOn && ptr.active && ptr.down && !ptr.wasDown) {
+      pulses.push({ x: ptr.x * W, y: ptr.y * H, r: 10, alpha: 0.9 });
+    }
+    ptr.wasDown = ptr.down;
+    if (audio.active && audio.beat > 0.56 && pulses.length < 3) {
+      pulses.push({ x: W * 0.5, y: H * 0.5, r: 20, alpha: 0.55 });
+    }
+
+    ctx.fillStyle = theme.bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle deep radial core glow
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, theme.glow + (0.06 + (audio.active ? audio.bass * 0.08 : 0)).toFixed(3) + ')');
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const mx = ptr.x * W, my = ptr.y * H;
+    const activeCount = Math.floor(streams.length * (0.35 + dens * 0.65));
+    const speedBoost = 1.0 + (audio.active ? audio.bass * 0.7 : 0);
+
+    for (let i = 0; i < activeCount; i++) {
+      const st = streams[i];
+      st.y += st.spd * dt * speed * speedBoost;
+      st.mutTimer -= dt * speed;
+      if (st.mutTimer <= 0) {
+        st.mutTimer = 0.07 + Math.random() * 0.14;
+        const idx = Math.floor(Math.random() * st.glyphs.length);
+        st.glyphs[idx] = CHARS[Math.floor(Math.random() * CHARS.length)];
+      }
+      const totalH = st.glyphs.length * st.size * 1.08;
+      if (st.y - totalH > H + 20) {
+        st.y = -Math.random() * H * 0.35;
+      }
+
+      const baseAlpha = st.layer === 0 ? 0.28 : st.layer === 1 ? 0.58 : 0.92;
+      ctx.font = (st.layer === 2 ? '600 ' : '400 ') + st.size.toFixed(0) + 'px "SF Mono","Menlo","Consolas",monospace';
+      ctx.textAlign = 'center';
+
+      for (let g = 0; g < st.glyphs.length; g++) {
+        const gy = st.y - g * st.size * 1.08;
+        if (gy < -st.size || gy > H + st.size) continue;
+        let gx = st.x;
+        let boost = 0;
+        if (mouseOn && ptr.active) {
+          const dx = gx - mx, dy = gy - my;
+          const d2 = dx * dx + dy * dy;
+          const R = 135 * dpr;
+          if (d2 < R * R && d2 > 1) {
+            const dist = Math.sqrt(d2);
+            const f = (1 - dist / R);
+            gx += (dx / dist) * f * 26 * dpr;
+            boost = f * 0.55;
+          }
+        }
+        for (const p of pulses) {
+          const d = Math.abs(Math.hypot(gx - p.x, gy - p.y) - p.r);
+          if (d < 40 * dpr) boost = Math.max(boost, (1 - d / (40 * dpr)) * p.alpha);
+        }
+
+        const fade = Math.pow(1 - g / st.glyphs.length, 1.35);
+        if (g === 0) {
+          ctx.fillStyle = theme.head;
+          ctx.globalAlpha = Math.min(1, baseAlpha + 0.12);
+          ctx.shadowColor = theme.glow + '0.9)';
+          ctx.shadowBlur = 12 * dpr;
+          ctx.fillText(st.glyphs[g], gx, gy);
+          ctx.shadowBlur = 0;
+        } else {
+          ctx.fillStyle = boost > 0.35 ? theme.head : ('rgb(' + theme.main[0] + ',' + theme.main[1] + ',' + theme.main[2] + ')');
+          ctx.globalAlpha = Math.min(1, fade * baseAlpha + boost * 0.55);
+          ctx.fillText(st.glyphs[g], gx, gy);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      pulses[i].r += dt * 460 * dpr;
+      pulses[i].alpha -= dt * 0.95;
+      if (pulses[i].alpha <= 0) pulses.splice(i, 1);
+    }
+  }
+
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:config') {
+      if (typeof d.speed === 'number') speed = d.speed;
+      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
+      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
+    } else if (d.type === 'luminous:props' && d.values) {
+      props = Object.assign(props, d.values);
+    } else if (d.type === 'luminous:pointer') {
+      ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
+    } else if (d.type === 'luminous:audio') {
+      audio = d;
+    } else if (d.type === 'luminous:pause') {
+      paused = !!d.paused; lastTs = 0;
+    }
+  });
+
+  reportSchema();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

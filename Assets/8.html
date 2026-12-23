@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0a0618}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const PALETTES = [
+    { sky0: '#070415', sky1: '#230a3d', sky2: '#6e195c', sun0: '#fff2a6', sun1: '#ff5e84', grid: '#36e6ff', mtn: '#110622', rim: '#ff4fa3' }, // 经典落日
+    { sky0: '#040a18', sky1: '#0c2344', sky2: '#1b506e', sun0: '#d8fff8', sun1: '#44d6c4', grid: '#75e8cc', mtn: '#071422', rim: '#58b8ff' }, // 冰蓝合成
+    { sky0: '#120608', sky1: '#38101c', sky2: '#8a2b32', sun0: '#fff0b8', sun1: '#ff7b3a', grid: '#ffb84d', mtn: '#16080c', rim: '#ff6e4a' }  // 琥珀公路
+  ];
+
+  let props = { palette: '0', drive: '60', steer: '1', _clock: '1', _music: '1' };
+  let speed = 1, maxFps = 60, quality = 1.5, paused = false;
+  let ptr = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5, active: false };
+  let audio = { bass: 0, mid: 0, high: 0, active: false, bands: new Array(32).fill(0) };
+  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
+
+  const stars = Array.from({ length: 110 }, () => ({
+    x: Math.random(), y: Math.random() * 0.52, r: 0.6 + Math.random() * 1.4, ph: Math.random() * 6.28
+  }));
+  // Pre-seeded jagged synthwave mountain ridge
+  const mtnSeed = Array.from({ length: 65 }, (_, i) => {
+    const d = Math.abs(i / 64 - 0.5) * 2; // valley in center for sun & road!
+    const peak = Math.pow(d, 1.35) * (0.45 + 0.55 * Math.abs(Math.sin(i * 0.52) * Math.cos(i * 0.23)));
+    return peak;
+  });
+
+  function reportSchema() {
+    parent.postMessage({
+      type: 'luminous:schema',
+      interactive: true,
+      controls: [
+        { id: 'palette', label: '霓虹色调', type: 'select', options: ['经典落日', '冰蓝合成', '琥珀公路'], default: '0' },
+        { id: 'drive', label: '巡航速度', type: 'slider', min: 15, max: 100, default: '60' },
+        { id: 'steer', label: '视角转向', type: 'toggle', default: '1' },
+        { id: '_clock', label: '桌面时钟', type: 'select', options: ['关闭', '极简', '纤细', '大字'], default: '1' },
+        { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
+      ]
+    }, '*');
+  }
+
+  function resize() {
+    dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
+    W = Math.max(1, Math.floor(innerWidth * dpr));
+    H = Math.max(1, Math.floor(innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    if (paused) return;
+    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
+    const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    const drive = (parseFloat(props.drive || '60') || 60) / 60;
+    t += dt * speed * drive;
+
+    const pal = PALETTES[Math.max(0, Math.min(PALETTES.length - 1, parseInt(props.palette || '0', 10) || 0))];
+    const steerOn = props.steer !== '0';
+    const tx = steerOn && ptr.active ? ptr.x : 0.5;
+    const ty = steerOn && ptr.active ? ptr.y : 0.5;
+    ptr.sx += (tx - ptr.sx) * Math.min(1, dt * 4);
+    ptr.sy += (ty - ptr.sy) * Math.min(1, dt * 4);
+
+    const bass = audio.active ? audio.bass : 0;
+    const horizon = H * (0.56 + (0.5 - ptr.sy) * 0.05);
+    const vpX = W * (0.5 + (0.5 - ptr.sx) * 0.14);
+
+    // 1. Outrun Twilight Sky
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, pal.sky0);
+    sky.addColorStop(0.58, pal.sky1);
+    sky.addColorStop(1, pal.sky2);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, horizon + 4);
+
+    // 2. Twinkling Starfield
+    for (const s of stars) {
+      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.1 + s.ph));
+      ctx.fillStyle = 'rgba(255,250,255,' + a.toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r * dpr, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 3. Striped Retro Synthwave Sun with Audio Pulse
+    const sunR = Math.min(W, H) * (0.185 + bass * 0.022);
+    const sunY = horizon - sunR * 0.42;
+    ctx.save();
+    const sunHalo = ctx.createRadialGradient(vpX, sunY, sunR * 0.3, vpX, sunY, sunR * 2.2);
+    sunHalo.addColorStop(0, pal.sun1);
+    sunHalo.addColorStop(0.45, pal.sky2);
+    sunHalo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.42 + bass * 0.22;
+    ctx.fillStyle = sunHalo;
+    ctx.fillRect(0, 0, W, horizon + 10);
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath(); ctx.arc(vpX, sunY, sunR, 0, Math.PI * 2); ctx.clip();
+    const sg = ctx.createLinearGradient(0, sunY - sunR, 0, sunY + sunR);
+    sg.addColorStop(0, pal.sun0);
+    sg.addColorStop(0.62, pal.sun1);
+    sg.addColorStop(1, pal.sky2);
+    ctx.fillStyle = sg;
+    ctx.fillRect(vpX - sunR, sunY - sunR, sunR * 2, sunR * 2);
+
+    // Classic horizontal scanline cutouts across lower half of sun
+    ctx.fillStyle = pal.sky2;
+    for (let k = 0; k < 7; k++) {
+      const cy = sunY + sunR * (0.06 + k * 0.13);
+      const ch = sunR * (0.015 + k * 0.011);
+      ctx.fillRect(vpX - sunR - 2, cy, sunR * 2 + 4, ch);
+    }
+    ctx.restore();
+
+    // 4. Audio-Reactive Neon Silhouette Mountains along Horizon
+    ctx.beginPath();
+    ctx.moveTo(0, horizon + 2);
+    for (let i = 0; i < mtnSeed.length; i++) {
+      const x = (i / (mtnSeed.length - 1)) * W;
+      const bIdx = Math.min(31, Math.floor(Math.abs(i / 64 - 0.5) * 60));
+      const aBoost = audio.active ? ((audio.bands[bIdx] || 0) * H * 0.08) : 0;
+      const mh = mtnSeed[i] * H * 0.24 + aBoost;
+      ctx.lineTo(x, horizon - mh);
+    }
+    ctx.lineTo(W, horizon + 2);
+    ctx.closePath();
+    ctx.fillStyle = pal.mtn;
+    ctx.fill();
+    ctx.strokeStyle = pal.rim;
+    ctx.lineWidth = Math.max(1.2, 1.8 * dpr);
+    ctx.shadowColor = pal.rim;
+    ctx.shadowBlur = 12 * dpr;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // 5. Perspective 3D Neon Highway Grid (Lower Half)
+    const floorGrad = ctx.createLinearGradient(0, horizon, 0, H);
+    floorGrad.addColorStop(0, '#160728');
+    floorGrad.addColorStop(0.28, '#0b0518');
+    floorGrad.addColorStop(1, '#04020a');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizon, W, H - horizon);
+
+    // Horizon neon glow seam
+    const seam = ctx.createLinearGradient(0, horizon - 6 * dpr, 0, horizon + 24 * dpr);
+    seam.addColorStop(0, 'rgba(0,0,0,0)');
+    seam.addColorStop(0.25, pal.rim);
+    seam.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.55 + bass * 0.25;
+    ctx.fillStyle = seam;
+    ctx.fillRect(0, horizon - 6 * dpr, W, 30 * dpr);
+    ctx.globalAlpha = 1;
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, horizon, W, H - horizon); ctx.clip();
+    ctx.strokeStyle = pal.grid;
+    ctx.shadowColor = pal.grid;
+    ctx.shadowBlur = 8 * dpr;
+
+    // Perspective vertical converging grid lines
+    const vCount = 24;
+    for (let i = -vCount; i <= vCount; i++) {
+      const botX = vpX + i * W * 0.105;
+      ctx.globalAlpha = Math.max(0.12, 0.72 - Math.abs(i) * 0.032);
+      ctx.lineWidth = Math.max(1, 1.4 * dpr);
+      ctx.beginPath();
+      ctx.moveTo(vpX, horizon);
+      ctx.lineTo(botX, H + 10);
+      ctx.stroke();
+    }
+
+    // Perspective horizontal scrolling lines (exponential z spacing)
+    const hCount = 18;
+    const scroll = (t * 0.72) % 1;
+    for (let i = 0; i < hCount; i++) {
+      const z = (i + scroll) / hCount;
+      const y = horizon + Math.pow(z, 2.35) * (H - horizon);
+      ctx.globalAlpha = Math.min(0.88, z * 1.15);
+      ctx.lineWidth = Math.max(1, (0.9 + z * 1.5) * dpr);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:config') {
+      if (typeof d.speed === 'number') speed = d.speed;
+      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
+      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
+    } else if (d.type === 'luminous:props' && d.values) {
+      props = Object.assign(props, d.values);
+    } else if (d.type === 'luminous:pointer') {
+      ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active;
+    } else if (d.type === 'luminous:audio') {
+      audio = d;
+    } else if (d.type === 'luminous:pause') {
+      paused = !!d.paused; lastTs = 0;
+    }
+  });
+
+  reportSchema();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

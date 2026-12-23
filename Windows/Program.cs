@@ -207,7 +207,8 @@ namespace Luminous
                 caption.Children.Add(new TextBlock { Text = item.Name, FontSize = 13,
                     Margin = new Thickness(0, 0, 42, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 bool isBuiltin = builtins.Contains(item);
-                string badge = item.Video ? "视频" : item.Package ? "场景包" : item.VivifiedPhoto ? "活体" : item.Web ? (isBuiltin ? "旗舰" : "HTML") : Effects[item.Effect];
+                string builtinBadge = (item.Name != null && item.Name.StartsWith("摸鱼")) ? "摸鱼" : "旗舰";
+                string badge = item.Video ? "视频" : item.Package ? "场景包" : item.VivifiedPhoto ? "活体" : item.Web ? (isBuiltin ? builtinBadge : "HTML") : Effects[item.Effect];
                 caption.Children.Add(new TextBlock { Text = badge, FontSize = 12,
                     Foreground = item.Dynamic ? Mint : Brushes.LightSteelBlue, HorizontalAlignment = HorizontalAlignment.Right });
                 body.Children.Add(caption);
