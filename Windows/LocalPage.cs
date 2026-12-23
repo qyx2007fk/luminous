@@ -255,6 +255,7 @@ namespace Luminous
                 if (web != browser) return;
                 Diag.Log("page", "CoreWebView2 ready for " + file);
                 var core = web.CoreWebView2;
+                WebViewInput.EnsurePassThrough();
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
@@ -362,6 +363,7 @@ namespace Luminous
                 };
                 Diag.Log("page", "Navigate " + hostUrl + " for " + file);
                 core.Navigate(hostUrl);
+                WebViewInput.EnsurePassThrough();
             }
             catch (Exception ex) { Diag.Log("page", "Start failed: " + ex); if (!disposed) Failure(ex); }
         }

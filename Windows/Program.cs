@@ -191,6 +191,9 @@ namespace Luminous
                     previewCovered = covered;
                     Refresh();
                 }
+                // The WebView2 composition proxy may be created after the host
+                // is mounted or recreated by the runtime. Keep it click-through.
+                WebViewInput.EnsurePassThrough();
             };
             visibilityWatch.Start();
             SetupTray();
