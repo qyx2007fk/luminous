@@ -91,7 +91,8 @@
         <Grid>
             <Grid.RowDefinitions><RowDefinition Height="70"/><RowDefinition/></Grid.RowDefinitions>
             <TextBlock FontSize="22" FontWeight="Bold" Margin="24,0" VerticalAlignment="Center">壁纸库</TextBlock>
-            <Button Name="Import" Width="145" HorizontalAlignment="Right" Margin="0,0,26,0">＋ 导入壁纸</Button>
+            <Button Name="Import" Width="132" HorizontalAlignment="Right" Margin="0,0,26,0">＋ 导入壁纸</Button>
+            <Button Name="ImportFolder" Width="108" HorizontalAlignment="Right" Margin="0,0,164,0">导入文件夹</Button>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="17,0,6,16">
                 <WrapPanel Name="Cards" HorizontalAlignment="Left"/>
             </ScrollViewer>
@@ -132,7 +133,7 @@
                     <TextBlock Name="Label2" Grid.Row="2" VerticalAlignment="Center" Foreground="{StaticResource Muted}">画面亮度</TextBlock>
                     <Slider Name="Speed" Grid.Column="1" Minimum="25" Maximum="200"/>
                     <Slider Name="Strength" Grid.Column="1" Grid.Row="1" Minimum="0" Maximum="100"/>
-                    <Slider Name="Light" Grid.Column="1" Grid.Row="2" Minimum="15" Maximum="100"/>
+                    <Slider Name="Light" Grid.Column="1" Grid.Row="2" Minimum="0" Maximum="100"/>
                     <TextBlock Name="Rate" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right"/>
                     <TextBlock Name="Opacity" Grid.Column="2" Grid.Row="1" VerticalAlignment="Center" TextAlignment="Right"/>
                     <TextBlock Name="Brightness" Grid.Column="2" Grid.Row="2" VerticalAlignment="Center" TextAlignment="Right"/>

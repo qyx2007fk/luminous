@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$Silent,
     [switch]$RemoveUserData
 )
@@ -78,6 +78,12 @@ if (Test-Path -LiteralPath $startDir) {
 # Remove uninstall registry entry
 if (Test-Path $regPath) {
     Remove-Item -Path $regPath -Force -ErrorAction SilentlyContinue
+}
+
+# Remove the launch-at-login value created by the Settings dialog
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (Test-Path $runKey) {
+    Remove-ItemProperty -Path $runKey -Name 'Luminous' -ErrorAction SilentlyContinue
 }
 
 # Optionally remove user data

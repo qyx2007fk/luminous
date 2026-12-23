@@ -71,6 +71,7 @@ const MOOD_FILTERS = [
 
 const currentConfig = { speed: 1, fps: 60, quality: 1.5 };
 let currentProps = {};
+let activeControls = DEFAULT_SCHEMA;
 let currentPaused = false;
 let currentMedia = { title: '', artist: '', album: '', playing: false, accent: '#75e8cc' };
 let customClock = false;
@@ -127,7 +128,8 @@ function updateClock() {
 }
 
 function updateMusicOverlay() {
-  const raw = currentProps._music;
+  const effective = effectiveProps();
+  const raw = effective._music;
   const enabled = raw === undefined ? true : (raw === '1' || raw === 'true');
   const visible = !customMusic && enabled && !!currentMedia.title && !!currentMedia.playing;
   musicEl.classList.toggle('show', visible);
@@ -154,8 +156,36 @@ function updateMusicOverlay() {
   }
 }
 
+// Built-ins report their own schema defaults.  Merge them with the user's
+// saved overrides so every control starts from the same value the native
+// panel shows, and clearing overrides (the Reset button) restores defaults.
+function effectiveProps() {
+  const out = { _clock: '0', _music: '1', _mood: '0', _vignette: '0' };
+  const controls = activeControls && activeControls.length ? activeControls : DEFAULT_SCHEMA;
+  for (let i = 0; i < controls.length; i++) {
+    const c = controls[i];
+    if (c && typeof c.id === 'string' && c.default !== undefined) out[c.id] = String(c.default);
+  }
+  for (const k in currentProps) {
+    if (Object.prototype.hasOwnProperty.call(currentProps, k)) out[k] = currentProps[k];
+  }
+  return out;
+}
+
+function postSceneValues() {
+  if (!frame.contentWindow) return;
+  const values = effectiveProps();
+  try {
+    frame.contentWindow.postMessage({ type: 'luminous:props', values: values }, '*');
+    // Older flagship scenes (6-11) listen for this alias.  Keep both names so
+    // every built-in uses the very same control values.
+    frame.contentWindow.postMessage({ type: 'luminous:params', values: values }, '*');
+  } catch (_) {}
+}
+
 function applyOverlayProps() {
-  const rawClock = currentProps._clock;
+  const effective = effectiveProps();
+  const rawClock = effective._clock;
   let clockStyle = 0;
   if (rawClock === 'true') clockStyle = 1;
   else clockStyle = Math.max(0, Math.min(3, parseInt(rawClock || '0', 10) || 0));
@@ -169,9 +199,9 @@ function applyOverlayProps() {
     clockTimer = 0;
   }
 
-  const moodIdx = Math.max(0, Math.min(MOOD_FILTERS.length - 1, parseInt(currentProps._mood || '0', 10) || 0));
+  const moodIdx = Math.max(0, Math.min(MOOD_FILTERS.length - 1, parseInt(effective._mood || '0', 10) || 0));
   stage.style.filter = MOOD_FILTERS[moodIdx];
-  const v = Math.max(0, Math.min(100, parseInt(currentProps._vignette || '0', 10) || 0));
+  const v = Math.max(0, Math.min(100, parseInt(effective._vignette || '0', 10) || 0));
   vig.style.opacity = (v / 100).toFixed(3);
   updateMusicOverlay();
 }
@@ -180,21 +210,27 @@ window.addEventListener('message', e => {
   if (e.source !== frame.contentWindow) return;
   const d = e.data;
   if (!d || typeof d !== 'object') return;
+  if (d.type === 'luminous:runtime-error') {
+    postNative(d);
+    return;
+  }
   if (d.type === 'luminous:schema') {
     schemaReported = true;
     customClock = !!d.customClock;
     customMusic = !!d.customMusic;
-    applyOverlayProps();
     if (schemaTimer) { clearTimeout(schemaTimer); schemaTimer = 0; }
     const controls = sanitizeControls(d.controls);
+    activeControls = controls.length ? controls : DEFAULT_SCHEMA;
     postNative({ type: 'schema', interactive: !!d.interactive, controls: controls.length ? controls : DEFAULT_SCHEMA });
+    applyOverlayProps();
+    postSceneValues();
   }
 });
 
 frame.addEventListener('load', () => {
   try {
     frame.contentWindow.postMessage({ type: 'luminous:config', speed: currentConfig.speed, fps: currentConfig.fps, quality: currentConfig.quality }, '*');
-    frame.contentWindow.postMessage({ type: 'luminous:props', values: currentProps }, '*');
+    postSceneValues();
     frame.contentWindow.postMessage({ type: 'luminous:media', ...currentMedia }, '*');
     frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*');
   } catch (_) {}
@@ -250,8 +286,7 @@ function luminousProps(input) {
   }
   currentProps = (obj && typeof obj === 'object') ? obj : {};
   applyOverlayProps();
-  if (!frame.contentWindow) return;
-  try { frame.contentWindow.postMessage({ type: 'luminous:props', values: currentProps }, '*'); } catch (_) {}
+  postSceneValues();
 }
 
 function luminousAudio(level, bass, mid, high, beat, active, bands) {
@@ -268,7 +303,8 @@ function luminousAudio(level, bass, mid, high, beat, active, bands) {
     frame.contentWindow.postMessage({
       type: 'luminous:audio',
       level: level || 0, bass: bass || 0, mid: mid || 0, high: high || 0,
-      beat: beat || 0, active: !!active, bands: Array.isArray(bands) ? bands : []
+      beat: beat || 0, active: !!active, bands: Array.isArray(bands) ? bands : [],
+      energy: level || 0
     }, '*');
   } catch (_) {}
 }

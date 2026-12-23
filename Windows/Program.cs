@@ -39,6 +39,7 @@ namespace Luminous
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         readonly Forms.ToolStripMenuItem toggle = new Forms.ToolStripMenuItem();
         readonly DispatcherTimer reconnect = new DispatcherTimer();
+        readonly DispatcherTimer visibilityWatch = new DispatcherTimer();
         readonly int taskbarCreated = Desktop.RegisterWindowMessage("TaskbarCreated");
         readonly bool backgroundLaunch;
         FullscreenMonitor fullscreenMonitor;
@@ -46,12 +47,14 @@ namespace Luminous
         MediaEngine mediaEngine;
         MediaTelemetry lastMedia = MediaTelemetry.Empty;
         SceneSchema currentSchema = SceneSchema.UniversalDefault();
+        bool schemaFromPage;
         IntPtr power;
         Store store;
         Desktop desktop = new Desktop();
         SettingsDialog settingsWindow;
         Scene selected, draft;
         bool changing, locked, asleep, screenOff, fullscreenBusy, exiting;
+        bool previewCovered;
         int attempts;
 
         T Get<T>(string name) where T : FrameworkElement
@@ -78,6 +81,7 @@ namespace Luminous
             preview.ApplyPreferences(store.Settings);
             preview.OnSchema = schema => Dispatcher.BeginInvoke(new Action(() => {
                 currentSchema = schema ?? new SceneSchema();
+                schemaFromPage = schema != null;
                 RebuildSchemaPanel();
             }));
             Title = "Luminous · 流光壁纸";
@@ -113,6 +117,7 @@ namespace Luminous
             foreach (string name in new[] { "Speed", "Strength", "Light" })
                 Get<Slider>(name).ValueChanged += (o, e) => { if (!changing) Adjust(); };
             On("Import", Import);
+            On("ImportFolder", ImportFolder);
             On("Apply", ApplyWallpaper);
             On("Save", Save);
             On("Reset", () => Select(selected));
@@ -143,12 +148,29 @@ namespace Luminous
                 preview.SendMedia(lastMedia);
                 desktop.SendMedia(lastMedia);
             });
-            SourceInitialized += (o, e) => Listen();
+            SourceInitialized += (o, e) => {
+                Listen();
+                WindowTheme.ApplyDarkTitleBar(this);
+            };
             Loaded += (o, e) => {
-                if (active != null && store.Settings.RestoreOnLaunch) Run(() => Mount(active));
-                if (backgroundLaunch && active != null && store.Settings.RestoreOnLaunch)
+                bool restored = false;
+                if (active != null && store.Settings.RestoreOnLaunch)
+                {
+                    try { Mount(active); restored = true; }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, ex.GetBaseException().Message, "Luminous",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
+                if (backgroundLaunch && restored)
                 {
                     Hide();
+                    Opacity = 1;
+                    ShowInTaskbar = true;
+                }
+                else if (backgroundLaunch)
+                {
                     Opacity = 1;
                     ShowInTaskbar = true;
                 }
@@ -161,6 +183,16 @@ namespace Luminous
             IsVisibleChanged += (o, e) => Refresh();
             reconnect.Interval = TimeSpan.FromSeconds(2);
             reconnect.Tick += (o, e) => Reconnect();
+            visibilityWatch.Interval = TimeSpan.FromMilliseconds(650);
+            visibilityWatch.Tick += (o, e) => {
+                bool covered = WindowTheme.IsCoveredByForeground(this);
+                if (covered != previewCovered)
+                {
+                    previewCovered = covered;
+                    Refresh();
+                }
+            };
+            visibilityWatch.Start();
             SetupTray();
         }
 
@@ -198,7 +230,7 @@ namespace Luminous
             foreach (var item in builtins.Concat(store.Saved))
             {
                 var body = new StackPanel { Width = 166 };
-                var image = new Image { Width = 166, Height = 100, Stretch = Stretch.UniformToFill };
+                var image = new CenterFillImage { Width = 166, Height = 100, Tag = "card:" + item.FileName };
                 image.Clip = new RectangleGeometry(new Rect(0, 0, 166, 100), 8, 8);
                 try { image.Source = item.Picture(640); }
                 catch (Exception) { image.ToolTip = "图片读取失败"; }
@@ -226,11 +258,16 @@ namespace Luminous
         {
             var scene = initial ?? item;
             var image = scene.Picture(2560);
+            bool keepLiveSchema = schemaFromPage && draft != null && draft.Dynamic && draft.FileName == scene.FileName;
             selected = item;
             draft = scene.Copy();
             pins.Selected = 0;
             tab = draft.Dynamic ? 0 : 1;
-            currentSchema = draft.Dynamic ? SceneSchema.UniversalDefault() : new SceneSchema();
+            if (!keepLiveSchema)
+            {
+                currentSchema = draft.Dynamic ? SceneSchema.UniversalDefault() : new SceneSchema();
+                schemaFromPage = false;
+            }
             Get<TextBlock>("Title").Text = draft.Name;
             Get<Button>("Delete").Visibility = builtins.Contains(selected) ? Visibility.Hidden : Visibility.Visible;
             foreach (var tile in tiles)
@@ -240,6 +277,7 @@ namespace Luminous
             }
             preview.Render(draft, image);
             Tools();
+            Refresh();
         }
 
         void RebuildSchemaPanel()
@@ -283,6 +321,8 @@ namespace Luminous
                     };
                     vivBtn.Click += (o, e) => {
                         draft.Vivify = true;
+                        currentSchema = new SceneSchema();
+                        schemaFromPage = false;
                         tab = 0;
                         preview.Render(draft, null);
                         Tools();
@@ -321,7 +361,8 @@ namespace Luminous
                     };
                     Grid.SetColumn(btn, 1);
                     btn.Click += (o, e) => {
-                        bool isOn = draft.GetProp(c.Id, c.DefaultValue ?? "0") == "1";
+                        string value = draft.GetProp(c.Id, c.DefaultValue ?? "0");
+                        bool isOn = value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
                         string nextVal = isOn ? "0" : "1";
                         draft.SetProp(c.Id, nextVal);
                         btn.Content = !isOn ? "已开启" : "已关闭";
@@ -434,6 +475,7 @@ namespace Luminous
                 backBtn.Click += (o, e) => {
                     draft.Vivify = false;
                     currentSchema = new SceneSchema();
+                    schemaFromPage = false;
                     preview.Render(draft, draft.Picture(2560));
                     Tools();
                     Refresh();
@@ -503,7 +545,7 @@ namespace Luminous
             first.IsEnabled = Get<Slider>("Strength").IsEnabled = sub != 2 || CurrentLight != null;
             first.Maximum = sub == 0 ? 200 : 100;
             first.Minimum = sub == 0 ? 25 : 0;
-            last.Minimum = sub == 2 ? 15 : 0;
+            last.Minimum = 0;
             first.Value = new[] {draft.Speed, draft.TrailSize, light.Power}[sub];
             Get<Slider>("Strength").Value = new[] {draft.Strength, draft.Length, light.Reach}[sub];
             last.Value = sub == 1 ? draft.Depth : draft.Light;
@@ -565,6 +607,20 @@ namespace Luminous
             Select(item);
         }
 
+        void ImportFolder()
+        {
+            using (var picker = new Forms.FolderBrowserDialog {
+                Description = "选择包含 index.html 入口的 Web 场景包文件夹",
+                ShowNewFolderButton = false
+            })
+            {
+                if (picker.ShowDialog() != Forms.DialogResult.OK) return;
+                var item = store.Import(picker.SelectedPath);
+                BuildCards();
+                Select(item);
+            }
+        }
+
         void Save()
         {
             var item = draft.Copy();
@@ -578,7 +634,13 @@ namespace Luminous
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
                 Width = 340, SizeToContent = SizeToContent.Height };
             save.Click += (o, e) => { dialog.DialogResult = true; };
-            dialog.Loaded += (o, e) => { input.Focus(); input.SelectAll(); };
+            dialog.Background = new SolidColorBrush(Color.FromRgb(15, 19, 27));
+            dialog.Foreground = Brushes.White;
+            dialog.Loaded += (o, e) => {
+                WindowTheme.ApplyDarkTitleBar(dialog);
+                input.Focus();
+                input.SelectAll();
+            };
             if (dialog.ShowDialog() != true) return;
             if (input.Text.Trim().Length > 0) item.Name = input.Text.Trim();
             store.Saved.Add(item);
@@ -705,7 +767,9 @@ namespace Luminous
             bool lowPower = store.Settings.PauseOnLowPower && onBattery && battery >= 0f && battery <= 0.20f;
             bool focusPause = store.Settings.PauseOnFullscreen && fullscreenBusy;
             bool suspended = screenOff || locked || asleep || lowPower;
-            bool hidePreview = store.Settings.PausePreviewHidden && (!IsVisible || WindowState == WindowState.Minimized);
+            previewCovered = WindowTheme.IsCoveredByForeground(this);
+            bool hidePreview = store.Settings.PausePreviewHidden
+                && (!IsVisible || WindowState == WindowState.Minimized || previewCovered);
             preview.Pause(suspended || hidePreview);
             desktop.Pause(suspended || focusPause || store.Paused);
             var button = Get<Button>("Toggle");
@@ -774,6 +838,7 @@ namespace Luminous
         protected override void OnClosed(EventArgs e)
         {
             reconnect.Stop();
+            visibilityWatch.Stop();
             if (audioEngine != null) audioEngine.Dispose();
             if (mediaEngine != null) mediaEngine.Dispose();
             if (fullscreenMonitor != null) fullscreenMonitor.Dispose();
@@ -797,13 +862,42 @@ namespace Luminous
             {
                 if (!first)
                 {
-                    if (!background) MessageBox.Show("Luminous 正在运行，请双击系统托盘图标。");
+                    if (!background)
+                    {
+                        try
+                        {
+                            using (var signal = EventWaitHandle.OpenExisting("Local\\LuminousShowEditor"))
+                                signal.Set();
+                        }
+                        catch (Exception)
+                        {
+                            MessageBox.Show("Luminous 正在运行，请双击系统托盘图标。");
+                        }
+                    }
                     return;
                 }
                 try
                 {
+                    var editor = new Editor(background);
+                    var signal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\LuminousShowEditor");
+                    var listener = new Thread(() => {
+                        while (true)
+                        {
+                            try { if (!signal.WaitOne()) break; }
+                            catch (Exception) { break; }
+                            try
+                            {
+                                editor.Dispatcher.BeginInvoke(new Action(() => {
+                                    if (!editor.exiting) editor.Reveal();
+                                }));
+                            }
+                            catch (Exception) { break; }
+                        }
+                    }) { IsBackground = true, Name = "LuminousActivation" };
+                    listener.Start();
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-                    app.Run(new Editor(background));
+                    app.Run(editor);
+                    try { signal.Dispose(); } catch (Exception) { }
                 }
                 catch (Exception ex) { MessageBox.Show(ex.GetBaseException().Message, "Luminous"); }
             }

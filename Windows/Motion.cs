@@ -16,7 +16,7 @@ namespace Luminous
         readonly Grid camera = new Grid { RenderTransformOrigin = new Point(.5, .5) };
         readonly Grid world = new Grid { RenderTransformOrigin = new Point(.5, .5) };
         readonly Canvas sparks = new Canvas();
-        readonly Image illumination = new Image { Stretch = Stretch.UniformToFill };
+        readonly CenterFillImage illumination = new CenterFillImage();
         LightMap lightMap;
         bool editingLights;
         public BitmapSource ImageSource { get { return photo.Source as BitmapSource; } }
@@ -136,7 +136,7 @@ namespace Luminous
             }
             if (ActualWidth < 1 || ActualHeight < 1) return;
             if (lightMap == null) lightMap = new LightMap(ImageSource,ActualWidth,ActualHeight);
-            illumination.Stretch = scene.Dynamic ? Stretch.Fill : Stretch.UniformToFill;
+            illumination.StretchToFill = scene.Dynamic;
             illumination.Source = lightMap.Illuminate(scene.Points);
         }
 
@@ -148,7 +148,11 @@ namespace Luminous
             bool inside = new Rect(RenderSize).Contains(p);
             short keyState = GetAsyncKeyState(0x01);
             bool down = inside && (((keyState & 0x8000) != 0) || (((keyState & 0x0001) != 0) && !lastDown));
-            if (previous == p && down == lastDown && inside == wasInside) return;
+            // previous doubles as the trail anchor and is cleared while outside;
+            // compare nullable state separately so a pointer resting outside a
+            // screen no longer sends an inactive IPC frame on every tick.
+            bool moved = inside ? (previous == null || previous.Value != p) : previous != null;
+            if (!moved && down == lastDown && inside == wasInside) return;
             lastDown = down;
             wasInside = inside;
             if (!inside)

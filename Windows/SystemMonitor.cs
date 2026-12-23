@@ -129,7 +129,7 @@ namespace Luminous
                         if (item.TryGetValue("options", out optsObj) && optsObj is List<object>)
                         {
                             var opts = (List<object>)optsObj;
-                            for (int j = 0; j < opts.Count && j < 6; j++)
+                            for (int j = 0; j < opts.Count; j++)
                                 if (opts[j] != null) c.Options.Add(opts[j].ToString());
                         }
                         schema.Controls.Add(c);
@@ -224,6 +224,8 @@ namespace Luminous
                     else if (e == 'n') sb.Append('\n');
                     else if (e == 'r') sb.Append('\r');
                     else if (e == 't') sb.Append('\t');
+                    else if (e == 'b') sb.Append('\b');
+                    else if (e == 'f') sb.Append('\f');
                     else if (e == 'u' && i + 4 <= s.Length)
                     {
                         int code;
@@ -299,8 +301,12 @@ namespace Luminous
                 int state;
                 if (SHQueryUserNotificationState(out state) == 0)
                 {
-                    // 2 = QUNS_BUSY, 3 = QUNS_RUNNING_D3D_FULL_SCREEN, 4 = QUNS_PRESENTATION_MODE
-                    if (state == 2 || state == 3 || state == 4) return true;
+                    // Only QUNS_RUNNING_D3D_FULL_SCREEN is definite fullscreen
+                    // evidence. QUNS_BUSY / QUNS_PRESENTATION_MODE can also mean
+                    // the user merely enabled presentation or notification
+                    // suppression with no fullscreen window at all, so those
+                    // states fall through to the foreground rectangle test.
+                    if (state == 3) return true;
                 }
 
                 IntPtr fg = GetForegroundWindow();
