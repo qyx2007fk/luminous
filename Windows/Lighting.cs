@@ -93,7 +93,7 @@ namespace Luminous
             double vw = ActualWidth > 1 ? ActualWidth : 520;
             double vh = ActualHeight > 1 ? ActualHeight : 292;
             imageRect = new Rect(0, 0, vw, vh);
-            if (image != null && !scene.Web)
+            if (image != null && !scene.Dynamic)
             {
                 double scale = Math.Max(vw / image.PixelWidth, vh / image.PixelHeight);
                 double w = image.PixelWidth * scale, h = image.PixelHeight * scale;

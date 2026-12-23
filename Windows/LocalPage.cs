@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -22,7 +24,7 @@ namespace Luminous
 
         readonly string file;
         readonly int pageMode; // 0 = scene, 1 = video, 2 = photo
-        readonly Image still = new Image { Stretch = Stretch.UniformToFill };
+        readonly CenterFillImage still = new CenterFillImage();
         WebView2CompositionControl browser;
         bool paused, disposed, ready;
         double speed = 1;
@@ -85,7 +87,24 @@ namespace Luminous
             using (var src = Images.Open(resourceName))
             {
                 if (src == null) return;
-                if (File.Exists(targetPath) && new FileInfo(targetPath).Length == src.Length) return;
+                // Content hash instead of length: asset hotfixes with an unchanged
+                // assembly version (or same-length edits) must replace stale
+                // extracted pages, and a corrupted cache of equal length heals.
+                byte[] wanted;
+                using (var sha = SHA256.Create()) wanted = sha.ComputeHash(src);
+                if (File.Exists(targetPath))
+                {
+                    try
+                    {
+                        using (var existing = File.OpenRead(targetPath))
+                        using (var sha = SHA256.Create())
+                        {
+                            if (sha.ComputeHash(existing).SequenceEqual(wanted)) return;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                src.Position = 0;
                 string tmp = targetPath + ".tmp";
                 using (var dst = File.Create(tmp)) src.CopyTo(dst);
                 if (File.Exists(targetPath)) File.Replace(tmp, targetPath, null);
@@ -215,6 +234,7 @@ namespace Luminous
             {
                 string sceneFolder, entryRel, singleFileOnly;
                 ResolveSceneMapping(out sceneFolder, out entryRel, out singleFileOnly);
+                Diag.Log("page", "Start file=" + file + " mode=" + pageMode + " root=" + sceneFolder + " entry=" + entryRel);
 
                 var web = new WebView2CompositionControl {
                     DefaultBackgroundColor = System.Drawing.Color.Transparent
@@ -228,10 +248,12 @@ namespace Luminous
                 if (web != browser) return;
                 var env = await GetEnvironmentAsync();
                 if (web != browser) return;
+                Diag.Log("page", "Environment ready for " + file);
                 var controllerOptions = env.CreateCoreWebView2ControllerOptions();
                 controllerOptions.IsInPrivateModeEnabled = true;
                 await web.EnsureCoreWebView2Async(env, controllerOptions);
                 if (web != browser) return;
+                Diag.Log("page", "CoreWebView2 ready for " + file);
                 var core = web.CoreWebView2;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
@@ -242,6 +264,7 @@ namespace Luminous
                 core.NewWindowRequested += (o, e) => e.Handled = true;
                 core.PermissionRequested += (o, e) => e.State = CoreWebView2PermissionState.Deny;
                 core.DownloadStarting += (o, e) => e.Cancel = true;
+                core.ProcessFailed += (o, e) => Diag.Log("page", "ProcessFailed file=" + file + " kind=" + e.ProcessFailedKind);
 
                 core.SetVirtualHostNameToFolderMapping("luminous.host", hostRuntimeDir, CoreWebView2HostResourceAccessKind.Allow);
                 core.SetVirtualHostNameToFolderMapping("luminous.scene", sceneFolder, CoreWebView2HostResourceAccessKind.Allow);
@@ -253,9 +276,36 @@ namespace Luminous
                         string msg = e.TryGetWebMessageAsString();
                         var schema = SceneSchema.ParseJson(msg);
                         if (schema != null && OnSchema != null) OnSchema(schema);
+                        else if (msg != null && msg.Contains("luminous:runtime-error"))
+                            Diag.Log("page", "Runtime error file=" + file + ": " + msg);
                     }
                     catch (Exception) { }
                 };
+
+                // Offline guarantee: WebResourceRequested covers http(s)/file
+                // subresources, but Chromium WebSocket handshakes bypass it.
+                // Block them at the network stack and before page scripts run,
+                // matching macOS' wss?:// content rule for imported packages.
+                try
+                {
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                        "(function(){try{var deny=function(){throw new DOMException('Offline wallpaper: network access is disabled','SecurityError');};" +
+                        "Object.defineProperty(window,'WebSocket',{value:deny,writable:false,configurable:false});}catch(e){}" +
+                        "function __luminousError(p){try{if(window.chrome&&window.chrome.webview){window.chrome.webview.postMessage(JSON.stringify(p));}" +
+                        "else if(window.parent!==window){window.parent.postMessage(p,'*');}}catch(_){}}" +
+                        "window.addEventListener('error',function(e){__luminousError({type:'luminous:runtime-error',message:String(e.message||e),source:String(e.filename||''),line:Number(e.lineno||0)});});" +
+                        "window.addEventListener('unhandledrejection',function(e){__luminousError({type:'luminous:runtime-error',message:String(e.reason||e)});});" +
+                        "})();");
+                }
+                catch (Exception) { }
+                try
+                {
+                    await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+                    await core.CallDevToolsProtocolMethodAsync("Network.setBlockedURLs", "{\"urls\":[\"ws://*\",\"wss://*\"]}");
+                }
+                catch (Exception) { }
+                if (web != browser || disposed) return;
+                Diag.Log("page", "Offline guards installed for " + file);
 
                 string hostUrl = pageMode == 1 ? "https://luminous.host/video.html"
                     : pageMode == 2 ? "https://luminous.host/photo.html"
@@ -287,6 +337,7 @@ namespace Luminous
                 };
 
                 core.NavigationCompleted += async (o, e) => {
+                    Diag.Log("page", "NavigationCompleted file=" + file + " success=" + e.IsSuccess + " status=" + e.WebErrorStatus);
                     if (web != browser || !e.IsSuccess) return;
                     try
                     {
@@ -295,6 +346,7 @@ namespace Luminous
                             : pageMode == 2 ? ("loadPhotoUrl('" + sceneUrl + "')")
                             : ("loadSceneUrl('" + sceneUrl + "')");
                         await core.ExecuteScriptAsync(call);
+                        Diag.Log("page", "Entry script issued for " + file);
                         if (web != browser) return;
                         ready = true;
                         PushConfig();
@@ -303,18 +355,20 @@ namespace Luminous
                             try { var _ = core.ExecuteScriptAsync("luminousMedia(" + lastMedia.ToJson() + ")"); } catch (Exception) { }
                         ApplyPauseToWeb();
                         await Task.Delay(140);
-                        if (web != browser || disposed) return;
+                        if (web != browser || disposed || paused) return;
                         still.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260)));
                     }
-                    catch (Exception ex) { if (web == browser) Failure(ex); }
+                    catch (Exception ex) { Diag.Log("page", "NavigationCompleted handler failed: " + ex); if (web == browser) Failure(ex); }
                 };
+                Diag.Log("page", "Navigate " + hostUrl + " for " + file);
                 core.Navigate(hostUrl);
             }
-            catch (Exception ex) { if (!disposed) Failure(ex); }
+            catch (Exception ex) { Diag.Log("page", "Start failed: " + ex); if (!disposed) Failure(ex); }
         }
 
         void Failure(Exception error)
         {
+            Diag.Log("page", "Failure " + file + ": " + error.Message);
             Release();
             Children.Add(new TextBlock { Text = "无法载入动态壁纸，请检查 Edge WebView2 运行时。\n" + error.Message,
                 Foreground = Brushes.White, Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap });
@@ -337,6 +391,8 @@ namespace Luminous
             generation++;
             if (browser == null && !paused) { Start(); return; }
             ApplyPauseToWeb();
+            if (!paused && ready && still.Opacity > 0.01)
+                still.BeginAnimation(OpacityProperty, new DoubleAnimation(still.Opacity, 0, TimeSpan.FromMilliseconds(240)));
         }
 
         public void Dispose()

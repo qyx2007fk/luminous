@@ -124,22 +124,30 @@ namespace Luminous
         // reparented, exactly like Explorer's own desktop children.
         IntPtr CreateLayer(int x, int y, int width, int height)
         {
+            Diag.Log("desktop", "CreateLayer host=0x" + host.ToInt64().ToString("X") + " icons=0x" + icons.ToInt64().ToString("X") + " background=0x" + background.ToInt64().ToString("X") + " layered=" + layered + " rect=" + x + "," + y + " " + width + "x" + height);
             IntPtr layer = CreateWindow(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 "STATIC", "", WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
                 -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (layer == IntPtr.Zero) throw NativeError("无法创建桌面壁纸图层");
+            Diag.Log("desktop", "CreateWindow ok 0x" + layer.ToInt64().ToString("X"));
             layers.Add(layer);
             if (!SetLayeredWindowAttributes(layer, 0, 255, LWA_ALPHA))
                 throw NativeError("无法设置桌面壁纸图层透明度");
             int style = GetStyle(layer, GWL_STYLE);
             style &= ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_BORDER | WS_DLGFRAME);
             style |= WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
-            SetStyle(layer, GWL_STYLE, style);
-            SetParent(layer, host);
-            if (GetParent(layer) != host) throw NativeError("无法把桌面壁纸图层添加到桌面");
-            if (!SetWindowPos(layer, icons, x, y, width, height,
-                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED))
-                throw NativeError("无法定位桌面壁纸图层");
+            int oldStyle = SetStyle(layer, GWL_STYLE, style);
+            int styleErr = Marshal.GetLastWin32Error();
+            IntPtr oldParent = SetParent(layer, host);
+            int parentErr = Marshal.GetLastWin32Error();
+            IntPtr nowParent = GetParent(layer);
+            Diag.Log("desktop", "SetStyle old=0x" + oldStyle.ToString("X8") + " err=" + styleErr + " SetParent old=0x" + oldParent.ToInt64().ToString("X") + " err=" + parentErr + " nowParent=0x" + nowParent.ToInt64().ToString("X"));
+            if (nowParent != host) throw new Win32Exception(parentErr, "无法把桌面壁纸图层添加到桌面：" + new Win32Exception(parentErr).Message);
+            bool positioned = SetWindowPos(layer, icons, x, y, width, height,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            int posErr = Marshal.GetLastWin32Error();
+            Diag.Log("desktop", "SetWindowPos ok=" + positioned + " err=" + posErr + " after=0x" + icons.ToInt64().ToString("X"));
+            if (!positioned) throw new Win32Exception(posErr, "无法定位桌面壁纸图层：" + new Win32Exception(posErr).Message);
             return layer;
         }
 
@@ -167,15 +175,15 @@ namespace Luminous
             IntPtr shell = FindWindow("Progman", null);
             if (shell == IntPtr.Zero) throw new InvalidOperationException("请先启动 Windows 资源管理器。");
 
-            IntPtr result;
-            SendMessageTimeout(shell, 0x052C, new IntPtr(0x0D), IntPtr.Zero, 2, 1000, out result);
-            SendMessageTimeout(shell, 0x052C, new IntPtr(0x0D), new IntPtr(1), 2, 1000, out result);
-
             IntPtr view = FindWindowEx(shell, IntPtr.Zero, "SHELLDLL_DefView", null);
             IntPtr worker = FindWindowEx(shell, IntPtr.Zero, "WorkerW", null);
             bool raised = (GetStyle(shell, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0;
-            if (view != IntPtr.Zero && (worker != IntPtr.Zero || raised))
+            // An already-raised Progman (Win11 24H2+) is the live wallpaper
+            // host. Reuse it as-is; the undocumented discovery/creation
+            // messages are only for layouts that are not ready yet.
+            if (view != IntPtr.Zero && raised)
             {
+                Diag.Log("desktop", "FindHost reuse raised view=0x" + view.ToInt64().ToString("X") + " worker=0x" + worker.ToInt64().ToString("X"));
                 host = shell;
                 icons = view;
                 background = worker;
@@ -184,6 +192,36 @@ namespace Luminous
             }
 
             IntPtr sibling = FindWorkerBehindIcons();
+            if (sibling != IntPtr.Zero)
+            {
+                Diag.Log("desktop", "FindHost reuse sibling=0x" + sibling.ToInt64().ToString("X"));
+                host = sibling;
+                icons = IntPtr.Zero;
+                background = IntPtr.Zero;
+                layered = (GetStyle(host, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0;
+                ShowWindow(host, SW_SHOWNOACTIVATE);
+                return;
+            }
+
+            // No usable host exists yet: ask Explorer to create one. Doing
+            // this on every Mount would risk rebuilding WorkerW under an
+            // already-mounted live wallpaper.
+            IntPtr result;
+            SendMessageTimeout(shell, 0x052C, new IntPtr(0x0D), IntPtr.Zero, 2, 1000, out result);
+            SendMessageTimeout(shell, 0x052C, new IntPtr(0x0D), new IntPtr(1), 2, 1000, out result);
+            view = FindWindowEx(shell, IntPtr.Zero, "SHELLDLL_DefView", null);
+            worker = FindWindowEx(shell, IntPtr.Zero, "WorkerW", null);
+            raised = (GetStyle(shell, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0;
+            if (view != IntPtr.Zero && (worker != IntPtr.Zero || raised))
+            {
+                Diag.Log("desktop", "FindHost created raised view=0x" + view.ToInt64().ToString("X") + " worker=0x" + worker.ToInt64().ToString("X"));
+                host = shell;
+                icons = view;
+                background = worker;
+                layered = true;
+                return;
+            }
+            sibling = FindWorkerBehindIcons();
             if (sibling == IntPtr.Zero)
             {
                 // Fallback for older Windows 10 Explorer builds that respond to (0, 0).
@@ -204,6 +242,7 @@ namespace Luminous
 
             if (sibling != IntPtr.Zero)
             {
+                Diag.Log("desktop", "FindHost sibling=0x" + sibling.ToInt64().ToString("X") + " layered=" + ((GetStyle(sibling, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0));
                 host = sibling;
                 icons = IntPtr.Zero;
                 background = IntPtr.Zero;
@@ -308,7 +347,7 @@ namespace Luminous
                 if (background != IntPtr.Zero)
                     SetWindowPos(background, new IntPtr(1), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
             }
-            catch { Dispose(); throw; }
+            catch (Exception ex) { Diag.Log("desktop", "Mount failed: " + ex); Dispose(); throw; }
         }
 
         public void ApplyPreferences(Preferences prefs)

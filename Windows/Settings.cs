@@ -109,6 +109,7 @@ namespace Luminous
 
             BuildUI();
             SyncUI();
+            SourceInitialized += (o, e) => WindowTheme.ApplyDarkTitleBar(this);
         }
 
         public void Load(Preferences next)
