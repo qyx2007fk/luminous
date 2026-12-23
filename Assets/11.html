@@ -1,8 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#161d38}canvas{position:fixed;inset:0;width:100%;height:100%;display:block}</style></head>
+<style>*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#16203d}canvas{position:fixed;inset:0;width:100%;height:100%;display:block}</style></head>
 <body><canvas id="bg"></canvas><canvas id="fg"></canvas><script>
 (() => {
-  // --- Layer 1: Live GPU Makoto Shinkai Golden-Hour Sea of Clouds ---
   const bg = document.getElementById('bg');
   const gl = bg.getContext('webgl', { antialias: false, alpha: false });
   function compile(type, src) {
@@ -10,7 +9,7 @@
   }
   const prog = gl.createProgram();
   gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 aPos;\nvarying vec2 vUv;\nvoid main() {\n  vUv = aPos * 0.5 + 0.5;\n  gl_Position = vec4(aPos, 0.0, 1.0);\n}'));
-  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, 'precision highp float;\nvarying vec2 vUv;\nuniform float uTime;\nuniform vec2 uRes;\nuniform vec2 uMouse;\nuniform float uSky;\n\nfloat hash21(vec2 p) {\n  p = fract(p * vec2(127.1, 311.7));\n  p += dot(p, p + 37.2);\n  return fract(p.x * p.y);\n}\n\nfloat vnoise2(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  f = f * f * (3.0 - 2.0 * f);\n  return mix(\n    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),\n    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),\n    f.y\n  );\n}\n\nfloat fbm(vec2 p) {\n  float v = 0.0, a = 0.52;\n  for (int i = 0; i < 5; i++) {\n    v += a * vnoise2(p);\n    p = p * 2.04 + vec2(5.1, -3.7);\n    a *= 0.5;\n  }\n  return v;\n}\n\nvoid main() {\n  vec2 uv = vUv;\n  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;\n  float t = uTime * 0.045;\n  vec2 par = (uMouse - 0.5) * 0.04;\n\n  // 3 luminous Makoto Shinkai / Monument Valley pastel cloud-sea palettes (NO muddy browns!)\n  vec3 cZen, cMid, cHor, cSun, cCloudLit, cCloudShad;\n  if (uSky < 0.5) {\n    // 0: 暮光霞云 (Deep Indigo -> Soft Violet-Rose -> Luminous Peach Sunset)\n    cZen       = vec3(0.075, 0.110, 0.285);\n    cMid       = vec3(0.285, 0.255, 0.505);\n    cHor       = vec3(0.985, 0.665, 0.585);\n    cSun       = vec3(1.000, 0.915, 0.780);\n    cCloudLit  = vec3(1.000, 0.855, 0.815);\n    cCloudShad = vec3(0.320, 0.285, 0.545);\n  } else if (uSky < 1.5) {\n    // 1: 樱霞梦境 (Twilight Plum -> Orchid Lavender -> Sakura Pearl)\n    cZen       = vec3(0.125, 0.095, 0.295);\n    cMid       = vec3(0.465, 0.285, 0.545);\n    cHor       = vec3(0.990, 0.705, 0.760);\n    cSun       = vec3(1.000, 0.925, 0.880);\n    cCloudLit  = vec3(1.000, 0.880, 0.905);\n    cCloudShad = vec3(0.395, 0.255, 0.505);\n  } else {\n    // 2: 苍穹碧空 (Monument Valley Deep Teal -> Sky Cerulean -> Champagne Mist)\n    cZen       = vec3(0.055, 0.175, 0.325);\n    cMid       = vec3(0.165, 0.445, 0.575);\n    cHor       = vec3(0.955, 0.865, 0.745);\n    cSun       = vec3(1.000, 0.960, 0.860);\n    cCloudLit  = vec3(0.990, 0.945, 0.885);\n    cCloudShad = vec3(0.215, 0.425, 0.565);\n  }\n\n  vec3 col = mix(cHor, cMid, smoothstep(0.14, 0.56, uv.y));\n  col = mix(col, cZen, smoothstep(0.48, 0.98, uv.y));\n\n  // Soft warm solar horizon bloom (pure painterly glow, no geometric spikes)\n  vec2 sunPos = vec2(0.42, -0.15) - par * 0.5;\n  float sd = length(p - sunPos);\n  col += cSun * exp(-sd * 2.0) * 0.44;\n  col += cSun * exp(-sd * 5.2) * 0.24;\n\n  // Delicate zenith stars fading near horizon\n  if (uv.y > 0.40) {\n    vec2 g = (p + par * 0.3) * 82.0;\n    vec2 id = floor(g);\n    vec2 f = fract(g) - 0.5;\n    float r = hash21(id);\n    if (r > 0.970) {\n      vec2 o = vec2(hash21(id + 7.1), hash21(id + 19.3)) - 0.5;\n      float st = smoothstep(0.17, 0.0, length(f - o * 0.6));\n      float tw = 0.68 + 0.32 * sin(uTime * (1.2 + r * 2.5) + r * 40.0);\n      col += vec3(0.96, 0.97, 1.0) * st * st * tw * smoothstep(0.40, 0.78, uv.y) * 0.90;\n    }\n  }\n\n  // Delicate crescent moon in upper-left sky\n  vec2 mp = p - (vec2(-0.56, 0.30) - par * 0.4);\n  float m1 = smoothstep(0.044, 0.040, length(mp));\n  float m2 = smoothstep(0.042, 0.038, length(mp - vec2(0.015, 0.008)));\n  float crescent = max(0.0, m1 - m2);\n  col += vec3(1.0, 0.97, 0.90) * crescent * 0.96;\n  col += vec3(0.95, 0.92, 0.88) * exp(-length(mp) * 14.0) * 0.18;\n\n  // High painterly sunlit cirrus clouds\n  vec2 cpHigh = vec2(p.x * 1.3 + t * 0.7, uv.y * 3.8);\n  float cirrus = smoothstep(0.48, 0.82, fbm(cpHigh)) * smoothstep(0.35, 0.66, uv.y) * smoothstep(0.96, 0.72, uv.y);\n  col = mix(col, mix(cCloudLit, cSun, 0.45), cirrus * 0.32);\n\n  // Soft dreamy backlit sunset cumulus sea (luminous pink-gold tops, dreamy lavender bases!)\n  vec2 qC = vec2((p.x + par.x * 0.5) * 1.55 + t * 0.45, uv.y * 4.4);\n  float cBase = fbm(qC);\n  float cBillow = fbm(qC * 2.15 + vec2(-t * 0.35, 1.7));\n  float horizonMask = smoothstep(0.44, 0.06, uv.y + (cBase - 0.5) * 0.19);\n  float puff = smoothstep(0.30, 0.78, cBase * 0.65 + cBillow * 0.45);\n  float litTop = smoothstep(0.06, 0.36, uv.y) * (0.65 + 0.35 * smoothstep(-0.5, 0.7, p.x));\n  vec3 cloudCol = mix(cCloudShad, cCloudLit, clamp(litTop * 0.82 + puff * 0.38, 0.0, 1.0));\n  cloudCol += cSun * pow(clamp(litTop * puff, 0.0, 1.0), 1.6) * 0.34;\n  col = mix(col, cloudCol, horizonMask * (0.68 + puff * 0.28));\n\n  // Second softer foreground mist veil at bottom edge\n  float mist2 = smoothstep(0.24, 0.0, uv.y + (fbm(vec2(p.x * 2.2 - t * 0.55, 3.3)) - 0.5) * 0.10);\n  col = mix(col, mix(cCloudShad, cCloudLit, 0.55), mist2 * 0.52);\n\n  // Gentle vignette\n  float vig = smoothstep(1.42, 0.34, length(p * vec2(0.84, 1.0)));\n  col *= mix(0.86, 1.0, vig);\n  gl_FragColor = vec4(col, 1.0);\n}\n'));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, "precision highp float;\nvarying vec2 vUv;\nuniform float uTime;\nuniform vec2 uRes;\nuniform vec2 uMouse;\nuniform float uSky;\n\nfloat hash21(vec2 p) {\n  p = fract(p * vec2(127.1, 311.7));\n  p += dot(p, p + 37.2);\n  return fract(p.x * p.y);\n}\n\nfloat vnoise2(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  f = f * f * (3.0 - 2.0 * f);\n  return mix(\n    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),\n    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),\n    f.y\n  );\n}\n\nfloat fbm(vec2 p) {\n  float v = 0.0, a = 0.52;\n  for (int i = 0; i < 5; i++) {\n    v += a * vnoise2(p);\n    p = p * 2.04 + vec2(5.1, -3.7);\n    a *= 0.5;\n  }\n  return v;\n}\n\nvoid main() {\n  vec2 uv = vUv;\n  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;\n  float t = uTime * 0.04;\n  vec2 par = (uMouse - 0.5) * 0.035;\n\n  // 3 Iconic Monument Valley Gouache Palettes\n  vec3 cZen, cMid, cHor, cSun, cCloudLit, cCloudShad;\n  if (uSky < 0.5) {\n    // 0: 圣殿暮光 (Monument Valley Deep Teal-Indigo -> Dusty Lavender -> Golden Apricot)\n    cZen       = vec3(0.085, 0.145, 0.295);\n    cMid       = vec3(0.275, 0.305, 0.510);\n    cHor       = vec3(0.985, 0.725, 0.620);\n    cSun       = vec3(1.000, 0.935, 0.815);\n    cCloudLit  = vec3(1.000, 0.880, 0.825);\n    cCloudShad = vec3(0.325, 0.320, 0.555);\n  } else if (uSky < 1.5) {\n    // 1: 樱霞神殿 (Plum Zenith -> Rose Orchid -> Warm Peach)\n    cZen       = vec3(0.145, 0.105, 0.305);\n    cMid       = vec3(0.495, 0.305, 0.555);\n    cHor       = vec3(0.995, 0.740, 0.775);\n    cSun       = vec3(1.000, 0.945, 0.895);\n    cCloudLit  = vec3(1.000, 0.895, 0.915);\n    cCloudShad = vec3(0.415, 0.280, 0.515);\n  } else {\n    // 2: 碧海回廊 (Ida's Classic Monument Valley Turquoise -> Aqua -> Cream Gold)\n    cZen       = vec3(0.055, 0.215, 0.345);\n    cMid       = vec3(0.165, 0.485, 0.585);\n    cHor       = vec3(0.965, 0.885, 0.755);\n    cSun       = vec3(1.000, 0.965, 0.875);\n    cCloudLit  = vec3(0.995, 0.955, 0.895);\n    cCloudShad = vec3(0.220, 0.460, 0.575);\n  }\n\n  vec3 col = mix(cHor, cMid, smoothstep(0.12, 0.56, uv.y));\n  col = mix(col, cZen, smoothstep(0.48, 0.98, uv.y));\n\n  // Warm upper-right Monument Valley directional golden sunlight glow (matches 3D tower key light!)\n  vec2 sunPos = vec2(0.54, 0.14) - par * 0.45;\n  float sd = length(p - sunPos);\n  col += cSun * exp(-sd * 1.95) * 0.42;\n  col += cSun * exp(-sd * 6.5) * 0.28;\n  // Soft diagonal atmospheric sunbeam washing warmly toward the center tower\n  float beam = exp(-pow(((p.x - sunPos.x) * 0.52 + (p.y - sunPos.y) * 0.85) * 2.8, 2.0))\n             * smoothstep(1.2, 0.0, sd) * 0.12;\n  col += cSun * beam;\n\n  // Delicate zenith stars\n  if (uv.y > 0.44) {\n    vec2 g = (p + par * 0.3) * 86.0;\n    vec2 id = floor(g);\n    vec2 f = fract(g) - 0.5;\n    float r = hash21(id);\n    if (r > 0.972) {\n      vec2 o = vec2(hash21(id + 7.1), hash21(id + 19.3)) - 0.5;\n      float st = smoothstep(0.16, 0.0, length(f - o * 0.6));\n      float tw = 0.70 + 0.30 * sin(uTime * (1.2 + r * 2.5) + r * 40.0);\n      col += vec3(0.96, 0.97, 1.0) * st * st * tw * smoothstep(0.44, 0.80, uv.y) * 0.85;\n    }\n  }\n\n  // Crisp minimalist crescent moon on upper-left balancing the sun on the right\n  vec2 mp = p - (vec2(-0.56, 0.31) - par * 0.35);\n  float m1 = smoothstep(0.042, 0.038, length(mp));\n  float m2 = smoothstep(0.040, 0.036, length(mp - vec2(0.014, 0.008)));\n  col += vec3(1.0, 0.97, 0.92) * max(0.0, m1 - m2) * 0.92;\n  col += vec3(0.95, 0.92, 0.88) * exp(-length(mp) * 14.0) * 0.14;\n\n  // Dreamy backlit pastel cloud sea along the lower 36%\n  vec2 qC = vec2((p.x + par.x * 0.5) * 1.5 + t * 0.42, uv.y * 4.2);\n  float cBase = fbm(qC);\n  float cBillow = fbm(qC * 2.2 + vec2(-t * 0.3, 1.9));\n  float hMask = smoothstep(0.42, 0.05, uv.y + (cBase - 0.5) * 0.18);\n  float puff = smoothstep(0.28, 0.78, cBase * 0.64 + cBillow * 0.46);\n  float litTop = smoothstep(0.05, 0.34, uv.y) * (0.62 + 0.38 * smoothstep(-0.5, 0.7, p.x));\n  vec3 cloudCol = mix(cCloudShad, cCloudLit, clamp(litTop * 0.82 + puff * 0.36, 0.0, 1.0));\n  cloudCol += cSun * pow(clamp(litTop * puff, 0.0, 1.0), 1.5) * 0.30;\n  col = mix(col, cloudCol, hMask * (0.66 + puff * 0.28));\n\n  // Soft foreground cloud mist veil\n  float mist2 = smoothstep(0.22, 0.0, uv.y + (fbm(vec2(p.x * 2.1 - t * 0.5, 3.3)) - 0.5) * 0.09);\n  col = mix(col, mix(cCloudShad, cCloudLit, 0.58), mist2 * 0.50);\n\n  // Subtle matte gouache paper grain (signature Monument Valley tactile warmth!)\n  float grain = (hash21(gl_FragCoord.xy) - 0.5) * 0.016;\n  col += grain;\n\n  float vig = smoothstep(1.44, 0.34, length(p * vec2(0.84, 1.0)));\n  col *= mix(0.86, 1.0, vig);\n  gl_FragColor = vec4(col, 1.0);\n}\n"));
   gl.linkProgram(prog); gl.useProgram(prog);
   const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
@@ -19,50 +18,63 @@
   const uTime = gl.getUniformLocation(prog, 'uTime'), uRes = gl.getUniformLocation(prog, 'uRes'),
         uMouse = gl.getUniformLocation(prog, 'uMouse'), uSky = gl.getUniformLocation(prog, 'uSky');
 
-  // --- Layer 2: True 3D Isometric Architectural Tower ---
   const fg = document.getElementById('fg'), ctx = fg.getContext('2d');
   const cfg = { sky: 0, auto: 1, hideHud: 0 };
   let W = 1280, H = 720, dpr = 1, t = 0, lastTs = 0, paused = false;
   let ptr = { x: 0.5, y: 0.5, active: false, down: false }, wasDown = false, lastManualTs = 0;
   let smooth = { x: 0.5, y: 0.5 };
 
-  // Architectural ceramic/marble palettes matching each sky
-  const STONE_HUES = [
-    [224, 248, 282, 326, 352, 22],  // 暮光霞云: twilight cobalt -> violet -> rose gold
-    [275, 305, 336, 358, 24, 42],   // 樱霞梦境: lavender -> sakura -> warm pearl
-    [186, 172, 198, 214, 38, 26]    // 苍穹碧空: monument teal -> azure -> sandstone gold
+  // Authentic Monument Valley warm-sunlit vs cool-shadowed architectural gouache palettes
+  // Key light comes warmly from UPPER-RIGHT (+X, -Z); shadow side faces LOWER-LEFT (-X, +Z)
+  const MV_PALETTES = [
+    // 0: 圣殿暮光 (Warm Cream-Peach -> Soft Lavender -> Deep Twilight Slate)
+    [
+      { topA:'#fff6e8', topB:'#f3d8d0', rightA:'#f7c2b0', rightB:'#d68989', leftA:'#7a7bb8', leftB:'#4e538c', trim:'#fff5e4', glow:'#ffe2a8' },
+      { topA:'#f7ecff', topB:'#d8c7f2', rightA:'#e3b2db', rightB:'#b57db8', leftA:'#676ea8', leftB:'#42477d', trim:'#f9f0ff', glow:'#ffdca8' },
+      { topA:'#e8f4ff', topB:'#bcd8f2', rightA:'#9ec6e8', rightB:'#6f99c7', leftA:'#516b9c', leftB:'#344975', trim:'#eef8ff', glow:'#ffe4b0' },
+      { topA:'#e4f7f5', topB:'#aee0dc', rightA:'#8acbc8', rightB:'#5b9ba3', leftA:'#426f82', leftB:'#2b4d63', trim:'#ebfffc', glow:'#ffe7b5' }
+    ],
+    // 1: 樱霞神殿 (Porcelain Ivory -> Rose Coral -> Velvet Plum)
+    [
+      { topA:'#fff4f4', topB:'#fad2d8', rightA:'#f7b0bd', rightB:'#d6768c', leftA:'#8b6399', leftB:'#593b6b', trim:'#fff2f5', glow:'#ffe6b8' },
+      { topA:'#fff0fa', topB:'#e8c2e8', rightA:'#df9ed6', rightB:'#b06aad', leftA:'#78538c', leftB:'#4b3161', trim:'#fff2fc', glow:'#ffe2b2' },
+      { topA:'#fff7eb', topB:'#f7d6be', rightA:'#f2b394', rightB:'#cc7c66', leftA:'#8c5e7c', leftB:'#5c3954', trim:'#fff7ec', glow:'#ffeac0' }
+    ],
+    // 2: 碧海回廊 (Monument Valley Ida Classic: Ivory Marble -> Coral Sandstone -> Sea Teal)
+    [
+      { topA:'#fffbf0', topB:'#f0e6cc', rightA:'#f2cca2', rightB:'#cf9a6e', leftA:'#5999a6', leftB:'#36687a', trim:'#fffdf5', glow:'#ffebb8' },
+      { topA:'#f2fffc', topB:'#c7ebe6', rightA:'#9cdbd6', rightB:'#68adae', leftA:'#457d94', leftB:'#29546b', trim:'#f2fffd', glow:'#ffe8b0' },
+      { topA:'#fff3eb', topB:'#f5cbb8', rightA:'#ed9e87', rightB:'#c76c5d', leftA:'#5b7999', leftB:'#384f70', trim:'#fff5ee', glow:'#ffe8b0' }
+    ]
   ];
 
-  const BLOCK_H = 0.24;
-  let stack = [], debris = [], waves = [];
+  const BLOCK_H = 0.255;
+  let stack = [], debris = [], waves = [], sparks = [];
   let active = null, camY = 1.6, combo = 0, score = 0;
   let best = Number(localStorage.getItem('luminous_tower_best') || 0);
 
-  function blockPalette(idx) {
-    const arr = STONE_HUES[cfg.sky] || STONE_HUES[0];
-    const p = (idx * 0.22) % arr.length;
-    const i0 = Math.floor(p), i1 = (i0 + 1) % arr.length, f = p - i0;
-    let h0 = arr[i0], h1 = arr[i1];
-    let dh = h1 - h0; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
-    const h = (h0 + dh * f + 360) % 360;
-    return {
-      top:   `hsl(${h.toFixed(0)}, 56%, 76%)`,
-      left:  `hsl(${((h + 8) % 360).toFixed(0)}, 48%, 62%)`,
-      right: `hsl(${((h - 14 + 360) % 360).toFixed(0)}, 46%, 42%)`,
-      edge:  `hsla(${h.toFixed(0)}, 80%, 92%, 0.72)`
-    };
+  // Tiny drifting Monument Valley white origami birds
+  const birds = Array.from({ length: 7 }, (_, i) => ({
+    x: Math.random(), y: 0.16 + Math.random() * 0.34,
+    vx: 0.012 + Math.random() * 0.014, sz: 4 + Math.random() * 3.5, ph: i * 1.4
+  }));
+  const motes = Array.from({ length: 42 }, () => ({
+    x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.2,
+    vy: -0.008 - Math.random() * 0.014, ph: Math.random() * 6.28
+  }));
+
+  function getPal(idx) {
+    const set = MV_PALETTES[cfg.sky] || MV_PALETTES[0];
+    return set[Math.floor(idx / 2) % set.length];
   }
 
   function resetTower() {
-    stack = [];
-    debris = [];
-    waves = [];
-    combo = 0;
-    score = 0;
-    // Tall stone pedestal base + initial 5 architectural floors so it looks majestic immediately
-    stack.push({ x: 0, z: 0, w: 1.0, d: 1.0, y: -1.4, h: 1.4, idx: 0 });
+    stack = []; debris = []; waves = []; sparks = [];
+    combo = 0; score = 0;
+    // Grand Monument Valley sanctuary pedestal with glowing arched gate + 4 initial architectural tiers
+    stack.push({ x: 0, z: 0, w: 1.04, d: 1.04, y: -1.55, h: 1.55, idx: 0, arch: true });
     for (let i = 0; i < 4; i++) {
-      stack.push({ x: 0, z: 0, w: 1.0, d: 1.0, y: i * BLOCK_H, h: BLOCK_H, idx: i + 1 });
+      stack.push({ x: 0, z: 0, w: 1.0, d: 1.0, y: i * BLOCK_H, h: BLOCK_H, idx: i + 1, arch: false });
     }
     camY = 4 * BLOCK_H;
     spawnActive();
@@ -72,17 +84,24 @@
     const top = stack[stack.length - 1];
     const axis = stack.length % 2 === 0 ? 'x' : 'z';
     const dir = Math.random() < 0.5 ? 1 : -1;
-    const spd = Math.min(2.25, 1.18 + score * 0.025);
+    const spd = Math.min(2.15, 1.12 + score * 0.022);
     active = {
-      x: axis === 'x' ? top.x - dir * 1.55 : top.x,
-      z: axis === 'z' ? top.z - dir * 1.55 : top.z,
-      w: top.w,
-      d: top.d,
-      y: top.y + top.h,
-      h: BLOCK_H,
-      axis, dir, spd,
-      idx: stack.length
+      x: axis === 'x' ? top.x - dir * 1.52 : top.x,
+      z: axis === 'z' ? top.z - dir * 1.52 : top.z,
+      w: top.w, d: top.d, y: top.y + top.h, h: BLOCK_H,
+      axis, dir, spd, idx: stack.length,
+      arch: (stack.length % 5 === 0)
     };
+  }
+
+  function spawnPerfectSparks(cx, cy, cz) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      sparks.push({
+        x: cx + Math.cos(a) * 0.48, y: cy + 0.05, z: cz + Math.sin(a) * 0.48,
+        vy: 0.45 + Math.random() * 0.65, life: 1.15, maxLife: 1.15, sz: 2 + Math.random() * 2.5
+      });
+    }
   }
 
   function dropBlock() {
@@ -93,41 +112,37 @@
     const size = isX ? active.w : active.d;
 
     if (Math.abs(delta) >= size - 0.03) {
-      // Missed completely -> tumble away & gracefully start a fresh spire
-      debris.push({ ...active, vx: isX ? delta * 0.6 : 0, vz: isX ? 0 : delta * 0.6, vy: 0, alpha: 1 });
+      debris.push({ ...active, vx: isX ? delta * 0.55 : 0, vz: isX ? 0 : delta * 0.55, vy: 0, alpha: 1 });
       active = null;
-      setTimeout(resetTower, 680);
+      setTimeout(resetTower, 700);
       return;
     }
 
-    if (Math.abs(delta) <= 0.068) {
-      // Perfect alignment! Snap cleanly + harmonic golden light wave
+    if (Math.abs(delta) <= 0.072) {
       active.x = top.x; active.z = top.z;
       combo++;
       if (combo >= 4) {
         active.w = Math.min(1.0, active.w + 0.06);
         active.d = Math.min(1.0, active.d + 0.06);
       }
-      waves.push({ x: active.x, z: active.z, y: active.y, w: active.w, d: active.d, grow: 0, a: 0.95 });
+      waves.push({ x: active.x, z: active.z, y: active.y, w: active.w, d: active.d, grow: 0, a: 0.96 });
+      spawnPerfectSparks(active.x, active.y + active.h, active.z);
     } else {
-      // Precision architectural cut + falling overhang piece
       combo = 0;
       const overlap = size - Math.abs(delta);
       const cutSize = Math.abs(delta);
       if (isX) {
         const cutCenter = top.x + (delta > 0 ? (top.w * 0.5 + cutSize * 0.5) : -(top.w * 0.5 + cutSize * 0.5));
-        debris.push({ x: cutCenter, z: active.z, w: cutSize, d: active.d, y: active.y, h: BLOCK_H, idx: active.idx, vx: delta > 0 ? 0.55 : -0.55, vz: 0, vy: 0.12, alpha: 1 });
-        active.w = overlap;
-        active.x = top.x + delta * 0.5;
+        debris.push({ x: cutCenter, z: active.z, w: cutSize, d: active.d, y: active.y, h: BLOCK_H, idx: active.idx, vx: delta > 0 ? 0.52 : -0.52, vz: 0, vy: 0.12, alpha: 1 });
+        active.w = overlap; active.x = top.x + delta * 0.5;
       } else {
         const cutCenter = top.z + (delta > 0 ? (top.d * 0.5 + cutSize * 0.5) : -(top.d * 0.5 + cutSize * 0.5));
-        debris.push({ x: active.x, z: cutCenter, w: active.w, d: cutSize, y: active.y, h: BLOCK_H, idx: active.idx, vx: 0, vz: delta > 0 ? 0.55 : -0.55, vy: 0.12, alpha: 1 });
-        active.d = overlap;
-        active.z = top.z + delta * 0.5;
+        debris.push({ x: active.x, z: cutCenter, w: active.w, d: cutSize, y: active.y, h: BLOCK_H, idx: active.idx, vx: 0, vz: delta > 0 ? 0.52 : -0.52, vy: 0.12, alpha: 1 });
+        active.d = overlap; active.z = top.z + delta * 0.5;
       }
     }
 
-    stack.push({ x: active.x, z: active.z, w: active.w, d: active.d, y: active.y, h: active.h, idx: active.idx });
+    stack.push({ x: active.x, z: active.z, w: active.w, d: active.d, y: active.y, h: active.h, idx: active.idx, arch: active.arch });
     score++;
     if (score > best) { best = score; localStorage.setItem('luminous_tower_best', String(best)); }
     if (stack.length > 26) stack.shift();
@@ -148,18 +163,97 @@
   window.addEventListener('resize', resize);
   resize();
 
-  // True 3D isometric projection (cos30 / sin30)
   function proj(x, y, z) {
-    const unit = Math.min(W, H) * 0.24;
+    const unit = Math.min(W, H) * 0.245;
     const cx = W * 0.5 + (0.5 - smooth.x) * 26;
-    const cy = H * 0.58 + (0.5 - smooth.y) * 14;
-    const sx = cx + (x - z) * unit * 0.866;
-    const sy = cy + (x + z) * unit * 0.455 - (y - camY) * unit * 0.92;
-    return [sx, sy];
+    const cy = H * 0.60 + (0.5 - smooth.y) * 14;
+    return [
+      cx + (x - z) * unit * 0.866,
+      cy + (x + z) * unit * 0.455 - (y - camY) * unit * 0.92
+    ];
   }
 
-  function drawIsoBox(b, alpha) {
-    const pal = blockPalette(b.idx);
+  // Distant atmospheric Monument Valley sanctuary spires emerging softly from the horizon clouds
+  function drawDistantSpires() {
+    ctx.save();
+    const ox = (0.5 - smooth.x) * 12;
+    const spireTint = cfg.sky === 2 ? 'rgba(42,96,122,0.28)' : cfg.sky === 1 ? 'rgba(92,58,112,0.26)' : 'rgba(66,68,122,0.28)';
+    const rimTint = 'rgba(255,232,202,0.24)';
+
+    function spire(cx, baseY, w, h) {
+      // Distant minimalist stepped temple tower fading seamlessly into the cloud sea below!
+      const sg = ctx.createLinearGradient(cx, baseY - h, cx, baseY);
+      sg.addColorStop(0, spireTint);
+      sg.addColorStop(0.62, spireTint);
+      sg.addColorStop(1, 'rgba(66,68,122,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(cx - w, baseY); ctx.lineTo(cx - w, baseY - h * 0.68);
+      ctx.lineTo(cx - w * 0.58, baseY - h * 0.68); ctx.lineTo(cx - w * 0.58, baseY - h * 0.86);
+      ctx.lineTo(cx, baseY - h); ctx.lineTo(cx + w * 0.58, baseY - h * 0.86);
+      ctx.lineTo(cx + w * 0.58, baseY - h * 0.68); ctx.lineTo(cx + w, baseY - h * 0.68);
+      ctx.lineTo(cx + w, baseY); ctx.closePath(); ctx.fill();
+      // Sunlit right edge highlight fading gently into mist
+      const rg = ctx.createLinearGradient(cx, baseY - h, cx, baseY);
+      rg.addColorStop(0, rimTint); rg.addColorStop(0.65, rimTint); rg.addColorStop(1, 'rgba(255,232,202,0)');
+      ctx.strokeStyle = rg; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, baseY - h); ctx.lineTo(cx + w * 0.58, baseY - h * 0.86);
+      ctx.lineTo(cx + w * 0.58, baseY - h * 0.68); ctx.lineTo(cx + w, baseY - h * 0.68);
+      ctx.lineTo(cx + w, baseY); ctx.stroke();
+      // Warm tiny distant sanctuary lantern window
+      ctx.fillStyle = 'rgba(255,228,168,0.45)';
+      ctx.beginPath();
+      ctx.arc(cx, baseY - h * 0.52, w * 0.18, Math.PI, 0);
+      ctx.lineTo(cx + w * 0.18, baseY - h * 0.40); ctx.lineTo(cx - w * 0.18, baseY - h * 0.40);
+      ctx.closePath(); ctx.fill();
+    }
+
+    spire(W * 0.14 + ox, H * 0.96, W * 0.032, H * 0.46);
+    spire(W * 0.21 + ox * 0.7, H * 0.98, W * 0.020, H * 0.34);
+    spire(W * 0.84 + ox, H * 0.96, W * 0.036, H * 0.50);
+    spire(W * 0.77 + ox * 0.7, H * 0.98, W * 0.022, H * 0.36);
+    ctx.restore();
+  }
+
+  // Draw crisp Monument Valley arched doorway/window on an isometric face
+  function drawFaceArch(xA, zA, xB, zB, y0, y1, isLitFace, glowCol) {
+    const span = Math.hypot(xB - xA, zB - zA);
+    if (span < 0.42) return;
+    const u0 = 0.37, u1 = 0.63;
+    const hBot = y0 + (y1 - y0) * 0.08;
+    const hSpring = y0 + (y1 - y0) * 0.58;
+    const hTop = y0 + (y1 - y0) * 0.80;
+
+    const pBL = proj(xA + (xB - xA) * u0, hBot, zA + (zB - zA) * u0);
+    const pBR = proj(xA + (xB - xA) * u1, hBot, zA + (zB - zA) * u1);
+    const pSL = proj(xA + (xB - xA) * u0, hSpring, zA + (zB - zA) * u0);
+    const pSR = proj(xA + (xB - xA) * u1, hSpring, zA + (zB - zA) * u1);
+    const pTop = proj(xA + (xB - xA) * 0.5, hTop, zA + (zB - zA) * 0.5);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pBL[0], pBL[1]);
+    ctx.lineTo(pSL[0], pSL[1]);
+    ctx.quadraticCurveTo(pTop[0], pTop[1] - 4, pSR[0], pSR[1]);
+    ctx.lineTo(pBR[0], pBR[1]);
+    ctx.closePath();
+
+    // Warm sanctuary lantern glow recessed inside the arch!
+    const ag = ctx.createLinearGradient(pTop[0], pTop[1], pBL[0], pBL[1]);
+    ag.addColorStop(0, isLitFace ? '#593b52' : '#262344');
+    ag.addColorStop(0.45, glowCol);
+    ag.addColorStop(1, '#fff6d6');
+    ctx.fillStyle = ag;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,244,225,0.45)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMonumentSlab(b, alpha, castShadowFrom) {
+    const pal = getPal(b.idx);
     const x0 = b.x - b.w * 0.5, x1 = b.x + b.w * 0.5;
     const z0 = b.z - b.d * 0.5, z1 = b.z + b.d * 0.5;
     const y0 = b.y, y1 = b.y + b.h;
@@ -170,38 +264,97 @@
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // Soft ambient occlusion rim shadow cast right under this slab
+    // 1. Ambient Occlusion shadow crevice beneath the slab
     ctx.beginPath();
-    ctx.moveTo(b01[0], b01[1] + 2); ctx.lineTo(b11[0], b11[1] + 4); ctx.lineTo(b10[0], b10[1] + 2);
-    ctx.strokeStyle = 'rgba(10,12,28,0.22)'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.moveTo(b01[0], b01[1] + 2); ctx.lineTo(b11[0], b11[1] + 5); ctx.lineTo(b10[0], b10[1] + 2);
+    ctx.strokeStyle = 'rgba(18,16,44,0.34)'; ctx.lineWidth = 5; ctx.stroke();
 
-    // Left sunlit face (x0..x1 at z1 -> facing front-left)
+    // 2. Front-Left SHADED Face (facing cool twilight ambient sky: x0..x1 at z1)
+    const lg = ctx.createLinearGradient(t01[0], t01[1], b11[0], b11[1]);
+    lg.addColorStop(0, pal.leftA);
+    lg.addColorStop(1, pal.leftB);
     ctx.beginPath();
     ctx.moveTo(t01[0], t01[1]); ctx.lineTo(t11[0], t11[1]);
     ctx.lineTo(b11[0], b11[1]); ctx.lineTo(b01[0], b01[1]); ctx.closePath();
-    ctx.fillStyle = pal.left; ctx.fill();
+    ctx.fillStyle = lg; ctx.fill();
 
-    // Right shaded face (z0..z1 at x1 -> facing front-right)
+    // Subtle carved cornice step band along upper edge of shaded face
+    const cL0 = proj(x0, y1 - 0.042, z1), cL1 = proj(x1, y1 - 0.042, z1);
+    ctx.strokeStyle = 'rgba(20,18,48,0.22)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(cL0[0], cL0[1]); ctx.lineTo(cL1[0], cL1[1]); ctx.stroke();
+
+    // 3. Front-Right SUNLIT Face (catching warm golden sunset key light from upper-right: z0..z1 at x1)
+    const rg = ctx.createLinearGradient(t10[0], t10[1], b11[0], b11[1]);
+    rg.addColorStop(0, pal.rightA);
+    rg.addColorStop(1, pal.rightB);
     ctx.beginPath();
     ctx.moveTo(t11[0], t11[1]); ctx.lineTo(t10[0], t10[1]);
     ctx.lineTo(b10[0], b10[1]); ctx.lineTo(b11[0], b11[1]); ctx.closePath();
-    ctx.fillStyle = pal.right; ctx.fill();
+    ctx.fillStyle = rg; ctx.fill();
 
-    // Top sky-lit face with soft subtle gradient
-    const tg = ctx.createLinearGradient(t00[0], t00[1], t11[0], t11[1]);
-    tg.addColorStop(0, pal.edge);
-    tg.addColorStop(0.55, pal.top);
-    tg.addColorStop(1, pal.left);
+    // Warm sunlit cornice trim highlight along upper edge of sunlit face
+    const cR0 = proj(x1, y1 - 0.042, z1), cR1 = proj(x1, y1 - 0.042, z0);
+    ctx.strokeStyle = 'rgba(255,248,232,0.42)'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(cR0[0], cR0[1]); ctx.lineTo(cR1[0], cR1[1]); ctx.stroke();
+
+    // Monument Valley glowing arched doorway on pedestal & every 5th milestone floor!
+    if (b.arch && b.h >= 0.24) {
+      drawFaceArch(x1, z1, x1, z0, y0, Math.min(y1, y0 + 0.65), true, pal.glow);
+      drawFaceArch(x0, z1, x1, z1, y0, Math.min(y1, y0 + 0.65), false, pal.glow);
+    }
+
+    // 4. Top Sky-Lit Face (warm golden sunlight gradient from upper-right corner t10 -> lower-left t01!)
+    const tg = ctx.createLinearGradient(t10[0], t10[1], t01[0], t01[1]);
+    tg.addColorStop(0, pal.topA);
+    tg.addColorStop(0.58, pal.topB);
+    tg.addColorStop(1, pal.rightA);
     ctx.beginPath();
     ctx.moveTo(t00[0], t00[1]); ctx.lineTo(t10[0], t10[1]);
     ctx.lineTo(t11[0], t11[1]); ctx.lineTo(t01[0], t01[1]); ctx.closePath();
     ctx.fillStyle = tg; ctx.fill();
 
-    // Crisp architectural specular edge highlights
-    ctx.strokeStyle = pal.edge;
+    // Delicate recessed inner sanctuary diamond inlay on the top stone surface
+    const ins = 0.075;
+    if (b.w > 0.35 && b.d > 0.35) {
+      const i0 = proj(x0 + ins, y1, z0 + ins), i1 = proj(x1 - ins, y1, z0 + ins);
+      const i2 = proj(x1 - ins, y1, z1 - ins), i3 = proj(x0 + ins, y1, z1 - ins);
+      ctx.beginPath();
+      ctx.moveTo(i0[0], i0[1]); ctx.lineTo(i1[0], i1[1]); ctx.lineTo(i2[0], i2[1]); ctx.lineTo(i3[0], i3[1]); ctx.closePath();
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)'; ctx.lineWidth = 0.9; ctx.stroke();
+    }
+
+    // 5. Real-time Directional Cast Shadow from gliding active slab onto top face below!
+    if (castShadowFrom) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(t00[0], t00[1]); ctx.lineTo(t10[0], t10[1]);
+      ctx.lineTo(t11[0], t11[1]); ctx.lineTo(t01[0], t01[1]); ctx.closePath();
+      ctx.clip();
+      // Light from upper-right (+X, -Z) casts shadow diagonally toward (-X, +Z)
+      const shOffX = -0.11, shOffZ = 0.11;
+      const sx0 = castShadowFrom.x - castShadowFrom.w * 0.5 + shOffX;
+      const sx1 = castShadowFrom.x + castShadowFrom.w * 0.5 + shOffX;
+      const sz0 = castShadowFrom.z - castShadowFrom.d * 0.5 + shOffZ;
+      const sz1 = castShadowFrom.z + castShadowFrom.d * 0.5 + shOffZ;
+      const s0 = proj(sx0, y1, sz0), s1 = proj(sx1, y1, sz0), s2 = proj(sx1, y1, sz1), s3 = proj(sx0, y1, sz1);
+      ctx.beginPath();
+      ctx.moveTo(s0[0], s0[1]); ctx.lineTo(s1[0], s1[1]); ctx.lineTo(s2[0], s2[1]); ctx.lineTo(s3[0], s3[1]); ctx.closePath();
+      ctx.fillStyle = 'rgba(34,28,72,0.26)';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 6. Crisp Monument Valley Sunlit Edge Bevel Highlights (bright golden rim on sun-facing ridges!)
+    ctx.strokeStyle = pal.trim;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(t00[0], t00[1]); ctx.lineTo(t10[0], t10[1]); ctx.lineTo(t11[0], t11[1]);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,250,242,0.62)';
     ctx.lineWidth = 1.05;
     ctx.beginPath();
-    ctx.moveTo(t01[0], t01[1]); ctx.lineTo(t11[0], t11[1]); ctx.lineTo(t10[0], t10[1]);
+    ctx.moveTo(t01[0], t01[1]); ctx.lineTo(t11[0], t11[1]);
     ctx.moveTo(t11[0], t11[1]); ctx.lineTo(b11[0], b11[1]);
     ctx.stroke();
 
@@ -218,34 +371,27 @@
     smooth.x += ((ptr.active ? ptr.x : 0.5) - smooth.x) * Math.min(1, dt * 2.5);
     smooth.y += ((ptr.active ? ptr.y : 0.5) - smooth.y) * Math.min(1, dt * 2.5);
 
-    // Draw live GPU Golden-Hour Sea of Clouds
     gl.uniform1f(uTime, t);
     gl.uniform2f(uRes, bg.width, bg.height);
     gl.uniform2f(uMouse, smooth.x, smooth.y);
     gl.uniform1f(uSky, cfg.sky);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    if (ptr.down && !wasDown) {
-      lastManualTs = ts;
-      dropBlock();
-    }
+    if (ptr.down && !wasDown) { lastManualTs = ts; dropBlock(); }
     wasDown = ptr.down;
 
-    // Move gliding active slab
     if (active) {
       const top = stack[stack.length - 1];
       const delta = active.spd * active.dir * dt;
       if (active.axis === 'x') {
         active.x += delta;
-        if (active.x > top.x + 1.55) { active.x = top.x + 1.55; active.dir = -1; }
-        if (active.x < top.x - 1.55) { active.x = top.x - 1.55; active.dir = 1; }
+        if (active.x > top.x + 1.52) { active.x = top.x + 1.52; active.dir = -1; }
+        if (active.x < top.x - 1.52) { active.x = top.x - 1.52; active.dir = 1; }
       } else {
         active.z += delta;
-        if (active.z > top.z + 1.55) { active.z = top.z + 1.55; active.dir = -1; }
-        if (active.z < top.z - 1.55) { active.z = top.z - 1.55; active.dir = 1; }
+        if (active.z > top.z + 1.52) { active.z = top.z + 1.52; active.dir = -1; }
+        if (active.z < top.z - 1.52) { active.z = top.z - 1.52; active.dir = 1; }
       }
-
-      // Idle calm autopilot builder
       const idle = (ts - lastManualTs) > 5500;
       if (cfg.auto && idle) {
         const off = active.axis === 'x' ? Math.abs(active.x - top.x) : Math.abs(active.z - top.z);
@@ -253,49 +399,86 @@
       }
     }
 
-    const targetCamY = stack.length ? (stack[stack.length - 1].y + 0.15) : 1.0;
+    const targetCamY = stack.length ? (stack[stack.length - 1].y + 0.14) : 1.0;
     camY += (targetCamY - camY) * Math.min(1, dt * 4.2);
 
     ctx.clearRect(0, 0, W, H);
 
-    // Draw stacked tower bottom-to-top
-    for (const b of stack) drawIsoBox(b, 1.0);
-
-    // Perfect-alignment golden resonance waves
+    // 1. Distant Monument Valley temple spires & drifting white origami birds
+    drawDistantSpires();
     ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    for (let i = waves.length - 1; i >= 0; i--) {
-      const wv = waves[i];
-      wv.grow += dt * 1.45;
-      wv.a -= dt * 1.35;
-      if (wv.a <= 0.01) { waves.splice(i, 1); continue; }
-      const hw = wv.w * 0.5 + wv.grow * 0.55, hd = wv.d * 0.5 + wv.grow * 0.55;
-      const p0 = proj(wv.x - hw, wv.y, wv.z - hd);
-      const p1 = proj(wv.x + hw, wv.y, wv.z - hd);
-      const p2 = proj(wv.x + hw, wv.y, wv.z + hd);
-      const p3 = proj(wv.x - hw, wv.y, wv.z + hd);
+    for (const bd of birds) {
+      bd.x = (bd.x + bd.vx * dt) % 1.15;
+      const bx = (bd.x - 0.07) * W, by = (bd.y + Math.sin(t * 1.4 + bd.ph) * 0.015) * H;
+      const flap = Math.sin(t * 6.5 + bd.ph) * bd.sz * 0.55;
+      ctx.strokeStyle = 'rgba(255,250,245,0.72)'; ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]);
-      ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.closePath();
-      ctx.strokeStyle = `rgba(255,240,195,${wv.a.toFixed(3)})`;
-      ctx.lineWidth = 2.6;
+      ctx.moveTo(bx - bd.sz, by - flap); ctx.lineTo(bx, by); ctx.lineTo(bx + bd.sz, by - flap * 0.85);
       ctx.stroke();
     }
     ctx.restore();
 
-    if (active) drawIsoBox(active, 0.98);
-
-    // Falling 3D cut debris
-    for (let i = debris.length - 1; i >= 0; i--) {
-      const db = debris[i];
-      db.x += db.vx * dt; db.z += db.vz * dt;
-      db.vy -= 3.6 * dt; db.y += db.vy * dt;
-      db.alpha -= dt * 1.05;
-      if (db.alpha <= 0.01) { debris.splice(i, 1); continue; }
-      drawIsoBox(db, db.alpha);
+    // 2. Stacked Monument Valley architectural tower (top block receives real cast shadow from active block!)
+    for (let i = 0; i < stack.length; i++) {
+      const isTop = (i === stack.length - 1);
+      drawMonumentSlab(stack[i], 1.0, isTop ? active : null);
     }
 
-    // Ultra-clean frosted HUD badge
+    // 3. Sacred double-diamond golden resonance waves on Perfect alignment
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = waves.length - 1; i >= 0; i--) {
+      const wv = waves[i];
+      wv.grow += dt * 1.35; wv.a -= dt * 1.25;
+      if (wv.a <= 0.01) { waves.splice(i, 1); continue; }
+      for (const mult of [1.0, 0.72]) {
+        const hw = wv.w * 0.5 + wv.grow * 0.55 * mult, hd = wv.d * 0.5 + wv.grow * 0.55 * mult;
+        const p0 = proj(wv.x - hw, wv.y, wv.z - hd), p1 = proj(wv.x + hw, wv.y, wv.z - hd);
+        const p2 = proj(wv.x + hw, wv.y, wv.z + hd), p3 = proj(wv.x - hw, wv.y, wv.z + hd);
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.closePath();
+        ctx.strokeStyle = `rgba(255,242,196,${(wv.a * (mult === 1 ? 0.9 : 0.45)).toFixed(3)})`;
+        ctx.lineWidth = mult === 1 ? 2.6 : 1.3;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    if (active) drawMonumentSlab(active, 0.99, null);
+
+    // 4. Falling 3D cut architectural fragments
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const db = debris[i];
+      db.x += db.vx * dt; db.z += db.vz * dt; db.vy -= 3.6 * dt; db.y += db.vy * dt; db.alpha -= dt * 1.05;
+      if (db.alpha <= 0.01) { debris.splice(i, 1); continue; }
+      drawMonumentSlab(db, db.alpha, null);
+    }
+
+    // 5. Floating golden sanctuary dust motes & Perfect-alignment rising sparks
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (const m of motes) {
+      m.y = (m.y + m.vy * dt + 1) % 1;
+      const mx = (m.x + Math.sin(t * 0.5 + m.ph) * 0.015) * W, my = m.y * H;
+      const a = 0.22 + 0.36 * (0.5 + 0.5 * Math.sin(t * 1.6 + m.ph));
+      const rg = ctx.createRadialGradient(mx, my, 0, mx, my, m.r * 3.0);
+      rg.addColorStop(0, `rgba(255,240,198,${a.toFixed(3)})`);
+      rg.addColorStop(1, 'rgba(255,220,160,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(mx, my, m.r * 3.0, 0, Math.PI * 2); ctx.fill();
+    }
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const sp = sparks[i];
+      sp.y += sp.vy * dt; sp.life -= dt;
+      if (sp.life <= 0) { sparks.splice(i, 1); continue; }
+      const pt = proj(sp.x, sp.y, sp.z);
+      ctx.globalAlpha = sp.life / sp.maxLife;
+      ctx.fillStyle = '#fff5cf';
+      ctx.beginPath(); ctx.arc(pt[0], pt[1], sp.sz, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    // Minimal glass HUD pill
     if (!cfg.hideHud) {
       ctx.save();
       const label = `FLOOR ${score}   ·   BEST ${best}` + (combo > 1 ? `   ·   PERFECT ${combo}x` : '');
@@ -304,10 +487,9 @@
       const hw = tw + 34, hh = 28, hx = (W - hw) * 0.5, hy = 24;
       ctx.beginPath();
       ctx.roundRect ? ctx.roundRect(hx, hy, hw, hh, 14) : ctx.rect(hx, hy, hw, hh);
-      ctx.fillStyle = 'rgba(18,22,42,0.38)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,244,228,0.22)'; ctx.lineWidth = 1; ctx.stroke();
-      ctx.fillStyle = 'rgba(255,248,240,0.92)';
+      ctx.fillStyle = 'rgba(20,26,52,0.34)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,246,232,0.26)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = 'rgba(255,249,240,0.92)';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(label, W * 0.5, hy + hh * 0.5 + 0.5);
       ctx.restore();
@@ -319,7 +501,7 @@
       type: 'luminous:schema',
       interactive: true,
       controls: [
-        { id: 'sky', label: '云端天色', type: 'select', options: ['暮光霞云', '樱霞梦境', '苍穹碧空'], default: '0' },
+        { id: 'sky', label: '圣殿天色', type: 'select', options: ['圣殿暮光', '樱霞神殿', '碧海回廊'], default: '0' },
         { id: 'auto', label: '闲置自建', type: 'toggle', default: '1' },
         { id: 'hideHud', label: '隐藏分数', type: 'toggle', default: '0' }
       ]
