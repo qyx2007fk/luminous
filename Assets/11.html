@@ -1,289 +1,337 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#0b1020;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
-</style>
-</head>
-<body>
-<canvas id="c"></canvas>
-<script>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#161d38}canvas{position:fixed;inset:0;width:100%;height:100%;display:block}</style></head>
+<body><canvas id="bg"></canvas><canvas id="fg"></canvas><script>
 (() => {
-  const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  // --- Layer 1: Live GPU Makoto Shinkai Golden-Hour Sea of Clouds ---
+  const bg = document.getElementById('bg');
+  const gl = bg.getContext('webgl', { antialias: false, alpha: false });
+  function compile(type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 aPos;\nvarying vec2 vUv;\nvoid main() {\n  vUv = aPos * 0.5 + 0.5;\n  gl_Position = vec4(aPos, 0.0, 1.0);\n}'));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, 'precision highp float;\nvarying vec2 vUv;\nuniform float uTime;\nuniform vec2 uRes;\nuniform vec2 uMouse;\nuniform float uSky;\n\nfloat hash21(vec2 p) {\n  p = fract(p * vec2(127.1, 311.7));\n  p += dot(p, p + 37.2);\n  return fract(p.x * p.y);\n}\n\nfloat vnoise2(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  f = f * f * (3.0 - 2.0 * f);\n  return mix(\n    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),\n    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),\n    f.y\n  );\n}\n\nfloat fbm(vec2 p) {\n  float v = 0.0, a = 0.52;\n  for (int i = 0; i < 5; i++) {\n    v += a * vnoise2(p);\n    p = p * 2.04 + vec2(5.1, -3.7);\n    a *= 0.5;\n  }\n  return v;\n}\n\nvoid main() {\n  vec2 uv = vUv;\n  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;\n  float t = uTime * 0.045;\n  vec2 par = (uMouse - 0.5) * 0.04;\n\n  // 3 luminous Makoto Shinkai / Monument Valley pastel cloud-sea palettes (NO muddy browns!)\n  vec3 cZen, cMid, cHor, cSun, cCloudLit, cCloudShad;\n  if (uSky < 0.5) {\n    // 0: 暮光霞云 (Deep Indigo -> Soft Violet-Rose -> Luminous Peach Sunset)\n    cZen       = vec3(0.075, 0.110, 0.285);\n    cMid       = vec3(0.285, 0.255, 0.505);\n    cHor       = vec3(0.985, 0.665, 0.585);\n    cSun       = vec3(1.000, 0.915, 0.780);\n    cCloudLit  = vec3(1.000, 0.855, 0.815);\n    cCloudShad = vec3(0.320, 0.285, 0.545);\n  } else if (uSky < 1.5) {\n    // 1: 樱霞梦境 (Twilight Plum -> Orchid Lavender -> Sakura Pearl)\n    cZen       = vec3(0.125, 0.095, 0.295);\n    cMid       = vec3(0.465, 0.285, 0.545);\n    cHor       = vec3(0.990, 0.705, 0.760);\n    cSun       = vec3(1.000, 0.925, 0.880);\n    cCloudLit  = vec3(1.000, 0.880, 0.905);\n    cCloudShad = vec3(0.395, 0.255, 0.505);\n  } else {\n    // 2: 苍穹碧空 (Monument Valley Deep Teal -> Sky Cerulean -> Champagne Mist)\n    cZen       = vec3(0.055, 0.175, 0.325);\n    cMid       = vec3(0.165, 0.445, 0.575);\n    cHor       = vec3(0.955, 0.865, 0.745);\n    cSun       = vec3(1.000, 0.960, 0.860);\n    cCloudLit  = vec3(0.990, 0.945, 0.885);\n    cCloudShad = vec3(0.215, 0.425, 0.565);\n  }\n\n  vec3 col = mix(cHor, cMid, smoothstep(0.14, 0.56, uv.y));\n  col = mix(col, cZen, smoothstep(0.48, 0.98, uv.y));\n\n  // Soft warm solar horizon bloom (pure painterly glow, no geometric spikes)\n  vec2 sunPos = vec2(0.42, -0.15) - par * 0.5;\n  float sd = length(p - sunPos);\n  col += cSun * exp(-sd * 2.0) * 0.44;\n  col += cSun * exp(-sd * 5.2) * 0.24;\n\n  // Delicate zenith stars fading near horizon\n  if (uv.y > 0.40) {\n    vec2 g = (p + par * 0.3) * 82.0;\n    vec2 id = floor(g);\n    vec2 f = fract(g) - 0.5;\n    float r = hash21(id);\n    if (r > 0.970) {\n      vec2 o = vec2(hash21(id + 7.1), hash21(id + 19.3)) - 0.5;\n      float st = smoothstep(0.17, 0.0, length(f - o * 0.6));\n      float tw = 0.68 + 0.32 * sin(uTime * (1.2 + r * 2.5) + r * 40.0);\n      col += vec3(0.96, 0.97, 1.0) * st * st * tw * smoothstep(0.40, 0.78, uv.y) * 0.90;\n    }\n  }\n\n  // Delicate crescent moon in upper-left sky\n  vec2 mp = p - (vec2(-0.56, 0.30) - par * 0.4);\n  float m1 = smoothstep(0.044, 0.040, length(mp));\n  float m2 = smoothstep(0.042, 0.038, length(mp - vec2(0.015, 0.008)));\n  float crescent = max(0.0, m1 - m2);\n  col += vec3(1.0, 0.97, 0.90) * crescent * 0.96;\n  col += vec3(0.95, 0.92, 0.88) * exp(-length(mp) * 14.0) * 0.18;\n\n  // High painterly sunlit cirrus clouds\n  vec2 cpHigh = vec2(p.x * 1.3 + t * 0.7, uv.y * 3.8);\n  float cirrus = smoothstep(0.48, 0.82, fbm(cpHigh)) * smoothstep(0.35, 0.66, uv.y) * smoothstep(0.96, 0.72, uv.y);\n  col = mix(col, mix(cCloudLit, cSun, 0.45), cirrus * 0.32);\n\n  // Soft dreamy backlit sunset cumulus sea (luminous pink-gold tops, dreamy lavender bases!)\n  vec2 qC = vec2((p.x + par.x * 0.5) * 1.55 + t * 0.45, uv.y * 4.4);\n  float cBase = fbm(qC);\n  float cBillow = fbm(qC * 2.15 + vec2(-t * 0.35, 1.7));\n  float horizonMask = smoothstep(0.44, 0.06, uv.y + (cBase - 0.5) * 0.19);\n  float puff = smoothstep(0.30, 0.78, cBase * 0.65 + cBillow * 0.45);\n  float litTop = smoothstep(0.06, 0.36, uv.y) * (0.65 + 0.35 * smoothstep(-0.5, 0.7, p.x));\n  vec3 cloudCol = mix(cCloudShad, cCloudLit, clamp(litTop * 0.82 + puff * 0.38, 0.0, 1.0));\n  cloudCol += cSun * pow(clamp(litTop * puff, 0.0, 1.0), 1.6) * 0.34;\n  col = mix(col, cloudCol, horizonMask * (0.68 + puff * 0.28));\n\n  // Second softer foreground mist veil at bottom edge\n  float mist2 = smoothstep(0.24, 0.0, uv.y + (fbm(vec2(p.x * 2.2 - t * 0.55, 3.3)) - 0.5) * 0.10);\n  col = mix(col, mix(cCloudShad, cCloudLit, 0.55), mist2 * 0.52);\n\n  // Gentle vignette\n  float vig = smoothstep(1.42, 0.34, length(p * vec2(0.84, 1.0)));\n  col *= mix(0.86, 1.0, vig);\n  gl_FragColor = vec4(col, 1.0);\n}\n'));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, 'aPos'); gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+  const uTime = gl.getUniformLocation(prog, 'uTime'), uRes = gl.getUniformLocation(prog, 'uRes'),
+        uMouse = gl.getUniformLocation(prog, 'uMouse'), uSky = gl.getUniformLocation(prog, 'uSky');
 
-  const SKIES = [
-    { top: '#091124', mid: '#172848', bot: '#2e3f63', baseHue: 192 }, // 暮光纪念碑
-    { top: '#140c1f', mid: '#321b46', bot: '#6e3b5c', baseHue: 332 }, // 樱霞天际
-    { top: '#071418', mid: '#0f2b30', bot: '#1e4a4c', baseHue: 158 }  // 翡翠云海
+  // --- Layer 2: True 3D Isometric Architectural Tower ---
+  const fg = document.getElementById('fg'), ctx = fg.getContext('2d');
+  const cfg = { sky: 0, auto: 1, hideHud: 0 };
+  let W = 1280, H = 720, dpr = 1, t = 0, lastTs = 0, paused = false;
+  let ptr = { x: 0.5, y: 0.5, active: false, down: false }, wasDown = false, lastManualTs = 0;
+  let smooth = { x: 0.5, y: 0.5 };
+
+  // Architectural ceramic/marble palettes matching each sky
+  const STONE_HUES = [
+    [224, 248, 282, 326, 352, 22],  // 暮光霞云: twilight cobalt -> violet -> rose gold
+    [275, 305, 336, 358, 24, 42],   // 樱霞梦境: lavender -> sakura -> warm pearl
+    [186, 172, 198, 214, 38, 26]    // 苍穹碧空: monument teal -> azure -> sandstone gold
   ];
 
-  let props = { sky: '0', auto: '1', hideHud: '0', _music: '1' };
-  let speed = 1, maxFps = 60, quality = 1.5, paused = false;
-  let ptr = { active: false, down: false, wasDown: false, lastClickTs: 0 };
-  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
+  const BLOCK_H = 0.24;
+  let stack = [], debris = [], waves = [];
+  let active = null, camY = 1.6, combo = 0, score = 0;
+  let best = Number(localStorage.getItem('luminous_tower_best') || 0);
 
-  let blocks = [];
-  let debris = [];
-  let waves = [];
-  let mover = null;
-  let camY = 0, targetCamY = 0;
-  let score = 0, best = 0, streak = 0, restartTimer = 0;
-
-  const stars = Array.from({ length: 85 }, () => ({
-    x: Math.random(), y: Math.random() * 0.65, r: 0.6 + Math.random() * 1.4, ph: Math.random() * 6.28
-  }));
-
-  function reportSchema() {
-    parent.postMessage({
-      type: 'luminous:schema',
-      interactive: true,
-      controls: [
-        { id: 'sky', label: '天际配色', type: 'select', options: ['暮光蓝', '樱霞紫', '翡翠青'], default: '0' },
-        { id: 'auto', label: '闲置自建', type: 'toggle', default: '1' },
-        { id: 'hideHud', label: '隐身模式', type: 'toggle', default: '0' },
-        { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
-      ]
-    }, '*');
-  }
-
-  function hsl(h, s, l) { return 'hsl(' + ((h % 360 + 360) % 360).toFixed(0) + ',' + s + '%,' + l + '%)'; }
-
-  function spawnMover() {
-    const top = blocks[blocks.length - 1];
-    const dir = blocks.length % 2 === 0 ? 1 : -1;
-    const spd = Math.min(0.68, 0.28 + blocks.length * 0.012);
-    mover = {
-      x: dir > 0 ? 0.18 : 0.82 - top.w,
-      w: top.w,
-      y: top.y + 1,
-      dir, spd
+  function blockPalette(idx) {
+    const arr = STONE_HUES[cfg.sky] || STONE_HUES[0];
+    const p = (idx * 0.22) % arr.length;
+    const i0 = Math.floor(p), i1 = (i0 + 1) % arr.length, f = p - i0;
+    let h0 = arr[i0], h1 = arr[i1];
+    let dh = h1 - h0; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
+    const h = (h0 + dh * f + 360) % 360;
+    return {
+      top:   `hsl(${h.toFixed(0)}, 56%, 76%)`,
+      left:  `hsl(${((h + 8) % 360).toFixed(0)}, 48%, 62%)`,
+      right: `hsl(${((h - 14 + 360) % 360).toFixed(0)}, 46%, 42%)`,
+      edge:  `hsla(${h.toFixed(0)}, 80%, 92%, 0.72)`
     };
   }
 
-  function resetGame() {
-    blocks = [{ x: 0.37, w: 0.26, y: 0 }];
+  function resetTower() {
+    stack = [];
     debris = [];
     waves = [];
-    score = 0; streak = 0;
-    camY = 0; targetCamY = 0;
-    restartTimer = 0;
-    spawnMover();
+    combo = 0;
+    score = 0;
+    // Tall stone pedestal base + initial 5 architectural floors so it looks majestic immediately
+    stack.push({ x: 0, z: 0, w: 1.0, d: 1.0, y: -1.4, h: 1.4, idx: 0 });
+    for (let i = 0; i < 4; i++) {
+      stack.push({ x: 0, z: 0, w: 1.0, d: 1.0, y: i * BLOCK_H, h: BLOCK_H, idx: i + 1 });
+    }
+    camY = 4 * BLOCK_H;
+    spawnActive();
+  }
+
+  function spawnActive() {
+    const top = stack[stack.length - 1];
+    const axis = stack.length % 2 === 0 ? 'x' : 'z';
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    const spd = Math.min(2.25, 1.18 + score * 0.025);
+    active = {
+      x: axis === 'x' ? top.x - dir * 1.55 : top.x,
+      z: axis === 'z' ? top.z - dir * 1.55 : top.z,
+      w: top.w,
+      d: top.d,
+      y: top.y + top.h,
+      h: BLOCK_H,
+      axis, dir, spd,
+      idx: stack.length
+    };
   }
 
   function dropBlock() {
-    if (!mover || restartTimer > 0) return;
-    const top = blocks[blocks.length - 1];
-    const diff = mover.x - top.x;
+    if (!active) return;
+    const top = stack[stack.length - 1];
+    const isX = active.axis === 'x';
+    const delta = isX ? (active.x - top.x) : (active.z - top.z);
+    const size = isX ? active.w : active.d;
 
-    // Generous & satisfying perfect snap
-    if (Math.abs(diff) < 0.014) {
-      streak++;
-      const bonusW = streak >= 3 ? Math.min(0.28, top.w + 0.008) : top.w;
-      const nx = top.x - (bonusW - top.w) * 0.5;
-      blocks.push({ x: nx, w: bonusW, y: mover.y, perfect: true });
-      waves.push({ x: nx + bonusW * 0.5, y: mover.y, r: 0, alpha: 0.9 });
-      score++;
-      if (score > best) best = score;
-      targetCamY = Math.max(0, blocks.length - 6);
-      spawnMover();
+    if (Math.abs(delta) >= size - 0.03) {
+      // Missed completely -> tumble away & gracefully start a fresh spire
+      debris.push({ ...active, vx: isX ? delta * 0.6 : 0, vz: isX ? 0 : delta * 0.6, vy: 0, alpha: 1 });
+      active = null;
+      setTimeout(resetTower, 680);
       return;
     }
 
-    const left = Math.max(top.x, mover.x);
-    const right = Math.min(top.x + top.w, mover.x + mover.w);
-    const overlap = right - left;
-    if (overlap <= 0.012) {
-      // Missed completely -> tumble mover & gently restart
-      debris.push({ x: mover.x, w: mover.w, y: mover.y, vy: 0, vx: mover.dir * 0.08, rot: 0, vrot: mover.dir * 1.4, life: 1.0, idx: blocks.length });
-      mover = null;
-      restartTimer = 2.0;
-      return;
+    if (Math.abs(delta) <= 0.068) {
+      // Perfect alignment! Snap cleanly + harmonic golden light wave
+      active.x = top.x; active.z = top.z;
+      combo++;
+      if (combo >= 4) {
+        active.w = Math.min(1.0, active.w + 0.06);
+        active.d = Math.min(1.0, active.d + 0.06);
+      }
+      waves.push({ x: active.x, z: active.z, y: active.y, w: active.w, d: active.d, grow: 0, a: 0.95 });
+    } else {
+      // Precision architectural cut + falling overhang piece
+      combo = 0;
+      const overlap = size - Math.abs(delta);
+      const cutSize = Math.abs(delta);
+      if (isX) {
+        const cutCenter = top.x + (delta > 0 ? (top.w * 0.5 + cutSize * 0.5) : -(top.w * 0.5 + cutSize * 0.5));
+        debris.push({ x: cutCenter, z: active.z, w: cutSize, d: active.d, y: active.y, h: BLOCK_H, idx: active.idx, vx: delta > 0 ? 0.55 : -0.55, vz: 0, vy: 0.12, alpha: 1 });
+        active.w = overlap;
+        active.x = top.x + delta * 0.5;
+      } else {
+        const cutCenter = top.z + (delta > 0 ? (top.d * 0.5 + cutSize * 0.5) : -(top.d * 0.5 + cutSize * 0.5));
+        debris.push({ x: active.x, z: cutCenter, w: active.w, d: cutSize, y: active.y, h: BLOCK_H, idx: active.idx, vx: 0, vz: delta > 0 ? 0.55 : -0.55, vy: 0.12, alpha: 1 });
+        active.d = overlap;
+        active.z = top.z + delta * 0.5;
+      }
     }
 
-    // Slice overhanging piece with falling physics
-    streak = 0;
-    const cutX = diff > 0 ? right : mover.x;
-    const cutW = mover.w - overlap;
-    debris.push({
-      x: cutX, w: cutW, y: mover.y, vy: 0, vx: (diff > 0 ? 1 : -1) * 0.06,
-      rot: 0, vrot: (diff > 0 ? 1 : -1) * 1.6, life: 1.0, idx: blocks.length
-    });
-    blocks.push({ x: left, w: overlap, y: mover.y });
+    stack.push({ x: active.x, z: active.z, w: active.w, d: active.d, y: active.y, h: active.h, idx: active.idx });
     score++;
-    if (score > best) best = score;
-    targetCamY = Math.max(0, blocks.length - 6);
-    spawnMover();
+    if (score > best) { best = score; localStorage.setItem('luminous_tower_best', String(best)); }
+    if (stack.length > 26) stack.shift();
+    spawnActive();
   }
+
+  resetTower();
 
   function resize() {
-    dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
-    W = Math.max(1, Math.floor(innerWidth * dpr));
-    H = Math.max(1, Math.floor(innerHeight * dpr));
-    canvas.width = W; canvas.height = H;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(2, window.innerWidth); H = Math.max(2, window.innerHeight);
+    fg.width = Math.round(W * dpr); fg.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const glDpr = Math.min(dpr, 1.25);
+    bg.width = Math.max(2, Math.round(W * glDpr)); bg.height = Math.max(2, Math.round(H * glDpr));
+    gl.viewport(0, 0, bg.width, bg.height);
   }
-  addEventListener('resize', resize);
+  window.addEventListener('resize', resize);
   resize();
-  resetGame();
 
-  function drawSlab(x, w, yUnit, idx, sky, alpha, rot) {
-    const slabH = Math.min(W, H) * 0.052;
-    const baseScreenY = H * 0.80;
-    const sx = x * W, sw = w * W;
-    const sy = baseScreenY - (yUnit - camY) * slabH;
-    if (sy > H + slabH * 2 || sy < -slabH * 2) return;
+  // True 3D isometric projection (cos30 / sin30)
+  function proj(x, y, z) {
+    const unit = Math.min(W, H) * 0.24;
+    const cx = W * 0.5 + (0.5 - smooth.x) * 26;
+    const cy = H * 0.58 + (0.5 - smooth.y) * 14;
+    const sx = cx + (x - z) * unit * 0.866;
+    const sy = cy + (x + z) * unit * 0.455 - (y - camY) * unit * 0.92;
+    return [sx, sy];
+  }
 
-    const hue = sky.baseHue + idx * 7;
+  function drawIsoBox(b, alpha) {
+    const pal = blockPalette(b.idx);
+    const x0 = b.x - b.w * 0.5, x1 = b.x + b.w * 0.5;
+    const z0 = b.z - b.d * 0.5, z1 = b.z + b.d * 0.5;
+    const y0 = b.y, y1 = b.y + b.h;
+
+    const t00 = proj(x0, y1, z0), t10 = proj(x1, y1, z0), t11 = proj(x1, y1, z1), t01 = proj(x0, y1, z1);
+    const b10 = proj(x1, y0, z0), b11 = proj(x1, y0, z1), b01 = proj(x0, y0, z1);
+
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (rot) {
-      ctx.translate(sx + sw * 0.5, sy);
-      ctx.rotate(rot);
-      ctx.translate(-(sx + sw * 0.5), -sy);
-    }
-    // 3D architectural bevel face
-    const grad = ctx.createLinearGradient(sx, sy - slabH, sx + sw, sy);
-    grad.addColorStop(0, hsl(hue, 56, 68));
-    grad.addColorStop(1, hsl(hue + 14, 48, 44));
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.roundRect(sx, sy - slabH, sw, slabH * 0.94, 4 * dpr);
-    ctx.fill();
 
-    // Top luminous glass ledge
-    ctx.fillStyle = 'rgba(255,255,255,0.28)';
-    ctx.fillRect(sx + 3 * dpr, sy - slabH + 1.5 * dpr, Math.max(0, sw - 6 * dpr), slabH * 0.16);
-    // Subtle dark floor joint shadow
-    ctx.fillStyle = 'rgba(4,8,18,0.28)';
-    ctx.fillRect(sx, sy - slabH * 0.12, sw, slabH * 0.08);
+    // Soft ambient occlusion rim shadow cast right under this slab
+    ctx.beginPath();
+    ctx.moveTo(b01[0], b01[1] + 2); ctx.lineTo(b11[0], b11[1] + 4); ctx.lineTo(b10[0], b10[1] + 2);
+    ctx.strokeStyle = 'rgba(10,12,28,0.22)'; ctx.lineWidth = 4; ctx.stroke();
+
+    // Left sunlit face (x0..x1 at z1 -> facing front-left)
+    ctx.beginPath();
+    ctx.moveTo(t01[0], t01[1]); ctx.lineTo(t11[0], t11[1]);
+    ctx.lineTo(b11[0], b11[1]); ctx.lineTo(b01[0], b01[1]); ctx.closePath();
+    ctx.fillStyle = pal.left; ctx.fill();
+
+    // Right shaded face (z0..z1 at x1 -> facing front-right)
+    ctx.beginPath();
+    ctx.moveTo(t11[0], t11[1]); ctx.lineTo(t10[0], t10[1]);
+    ctx.lineTo(b10[0], b10[1]); ctx.lineTo(b11[0], b11[1]); ctx.closePath();
+    ctx.fillStyle = pal.right; ctx.fill();
+
+    // Top sky-lit face with soft subtle gradient
+    const tg = ctx.createLinearGradient(t00[0], t00[1], t11[0], t11[1]);
+    tg.addColorStop(0, pal.edge);
+    tg.addColorStop(0.55, pal.top);
+    tg.addColorStop(1, pal.left);
+    ctx.beginPath();
+    ctx.moveTo(t00[0], t00[1]); ctx.lineTo(t10[0], t10[1]);
+    ctx.lineTo(t11[0], t11[1]); ctx.lineTo(t01[0], t01[1]); ctx.closePath();
+    ctx.fillStyle = tg; ctx.fill();
+
+    // Crisp architectural specular edge highlights
+    ctx.strokeStyle = pal.edge;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(t01[0], t01[1]); ctx.lineTo(t11[0], t11[1]); ctx.lineTo(t10[0], t10[1]);
+    ctx.moveTo(t11[0], t11[1]); ctx.lineTo(b11[0], b11[1]);
+    ctx.stroke();
+
     ctx.restore();
   }
 
   function frame(ts) {
     requestAnimationFrame(frame);
     if (paused) return;
-    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
     const dt = lastTs ? Math.min(0.04, (ts - lastTs) / 1000) : 0.016;
     lastTs = ts;
-    t += dt * speed;
+    t += dt;
 
-    const sky = SKIES[Math.max(0, Math.min(SKIES.length - 1, parseInt(props.sky || '0', 10) || 0))];
+    smooth.x += ((ptr.active ? ptr.x : 0.5) - smooth.x) * Math.min(1, dt * 2.5);
+    smooth.y += ((ptr.active ? ptr.y : 0.5) - smooth.y) * Math.min(1, dt * 2.5);
 
-    if (ptr.active && ptr.down && !ptr.wasDown) {
-      ptr.lastClickTs = performance.now();
+    // Draw live GPU Golden-Hour Sea of Clouds
+    gl.uniform1f(uTime, t);
+    gl.uniform2f(uRes, bg.width, bg.height);
+    gl.uniform2f(uMouse, smooth.x, smooth.y);
+    gl.uniform1f(uSky, cfg.sky);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    if (ptr.down && !wasDown) {
+      lastManualTs = ts;
       dropBlock();
     }
-    ptr.wasDown = ptr.down;
+    wasDown = ptr.down;
 
-    if (restartTimer > 0) {
-      restartTimer -= dt;
-      if (restartTimer <= 0) resetGame();
-    }
+    // Move gliding active slab
+    if (active) {
+      const top = stack[stack.length - 1];
+      const delta = active.spd * active.dir * dt;
+      if (active.axis === 'x') {
+        active.x += delta;
+        if (active.x > top.x + 1.55) { active.x = top.x + 1.55; active.dir = -1; }
+        if (active.x < top.x - 1.55) { active.x = top.x - 1.55; active.dir = 1; }
+      } else {
+        active.z += delta;
+        if (active.z > top.z + 1.55) { active.z = top.z + 1.55; active.dir = -1; }
+        if (active.z < top.z - 1.55) { active.z = top.z - 1.55; active.dir = 1; }
+      }
 
-    const idleSec = (performance.now() - ptr.lastClickTs) / 1000;
-    const autoBuild = props.auto !== '0' && idleSec > 10.0;
-
-    if (mover) {
-      mover.x += mover.dir * mover.spd * dt * speed;
-      if (mover.x < 0.16) { mover.x = 0.16; mover.dir = 1; }
-      if (mover.x + mover.w > 0.84) { mover.x = 0.84 - mover.w; mover.dir = -1; }
-      if (autoBuild) {
-        const top = blocks[blocks.length - 1];
-        if (Math.abs(mover.x - top.x) < 0.011) {
-          if (blocks.length > 22) resetGame();
-          else dropBlock();
-        }
+      // Idle calm autopilot builder
+      const idle = (ts - lastManualTs) > 5500;
+      if (cfg.auto && idle) {
+        const off = active.axis === 'x' ? Math.abs(active.x - top.x) : Math.abs(active.z - top.z);
+        if (off < 0.045) dropBlock();
       }
     }
 
-    camY += (targetCamY - camY) * Math.min(1, dt * 4.5);
+    const targetCamY = stack.length ? (stack[stack.length - 1].y + 0.15) : 1.0;
+    camY += (targetCamY - camY) * Math.min(1, dt * 4.2);
 
-    // Sky gradient
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, sky.top);
-    g.addColorStop(0.55, sky.mid);
-    g.addColorStop(1, sky.bot);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    ctx.clearRect(0, 0, W, H);
 
-    // Twinkling stars
-    for (const s of stars) {
-      const a = 0.22 + 0.55 * (0.5 + 0.5 * Math.sin(t * 1.1 + s.ph));
-      ctx.fillStyle = 'rgba(240,248,255,' + a.toFixed(3) + ')';
-      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r * dpr, 0, Math.PI * 2); ctx.fill();
-    }
+    // Draw stacked tower bottom-to-top
+    for (const b of stack) drawIsoBox(b, 1.0);
 
-    // Pedestal base extending to bottom
-    const slabH = Math.min(W, H) * 0.052;
-    const baseY = H * 0.80 + camY * slabH;
-    if (baseY < H + slabH) {
-      const ped = ctx.createLinearGradient(0, baseY, 0, H);
-      ped.addColorStop(0, 'rgba(12,18,32,0.85)');
-      ped.addColorStop(1, 'rgba(6,9,18,0.98)');
-      ctx.fillStyle = ped;
-      ctx.fillRect(W * 0.37, baseY - 2, W * 0.26, H - baseY + 20);
-    }
-
-    // Stacked blocks
-    for (let i = 0; i < blocks.length; i++) {
-      drawSlab(blocks[i].x, blocks[i].w, blocks[i].y, i, sky, 1.0, 0);
-    }
-    if (mover) drawSlab(mover.x, mover.w, mover.y, blocks.length, sky, 0.96, 0);
-
-    // Falling cut debris
-    for (let i = debris.length - 1; i >= 0; i--) {
-      const d = debris[i];
-      d.vy -= 14.0 * dt;
-      d.y += d.vy * dt;
-      d.x += d.vx * dt;
-      d.rot += d.vrot * dt;
-      d.life -= dt * 0.85;
-      if (d.life <= 0) { debris.splice(i, 1); continue; }
-      drawSlab(d.x, d.w, d.y, d.idx, sky, d.life, d.rot);
-    }
-
-    // Perfect alignment resonance rings
-    ctx.globalCompositeOperation = 'lighter';
+    // Perfect-alignment golden resonance waves
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
     for (let i = waves.length - 1; i >= 0; i--) {
       const wv = waves[i];
-      wv.r += dt * 0.26;
-      wv.alpha -= dt * 1.15;
-      if (wv.alpha <= 0) { waves.splice(i, 1); continue; }
-      const sy = H * 0.80 - (wv.y - camY) * slabH - slabH * 0.5;
-      ctx.strokeStyle = 'rgba(255,244,196,' + wv.alpha.toFixed(3) + ')';
-      ctx.lineWidth = 2.2 * dpr;
-      ctx.beginPath(); ctx.ellipse(wv.x * W, sy, wv.r * W * 0.6, wv.r * slabH * 1.6, 0, 0, Math.PI * 2); ctx.stroke();
+      wv.grow += dt * 1.45;
+      wv.a -= dt * 1.35;
+      if (wv.a <= 0.01) { waves.splice(i, 1); continue; }
+      const hw = wv.w * 0.5 + wv.grow * 0.55, hd = wv.d * 0.5 + wv.grow * 0.55;
+      const p0 = proj(wv.x - hw, wv.y, wv.z - hd);
+      const p1 = proj(wv.x + hw, wv.y, wv.z - hd);
+      const p2 = proj(wv.x + hw, wv.y, wv.z + hd);
+      const p3 = proj(wv.x - hw, wv.y, wv.z + hd);
+      ctx.beginPath();
+      ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]);
+      ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.closePath();
+      ctx.strokeStyle = `rgba(255,240,195,${wv.a.toFixed(3)})`;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
     }
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
 
-    // Minimal HUD
-    if (props.hideHud !== '1') {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      ctx.font = '200 ' + Math.round(52 * dpr) + 'px -apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif';
-      ctx.fillText(String(score), W * 0.5, H * 0.14);
-      ctx.fillStyle = 'rgba(220,235,255,0.62)';
-      ctx.font = '400 ' + Math.round(13 * dpr) + 'px -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI",sans-serif';
-      const sub = autoBuild ? '闲置自建演示  ·  点击桌面任意处亲自堆叠'
-        : (streak >= 2 ? '完美连击 ×' + streak + '  ·  最高 ' + best + ' 层' : '点击桌面任意处落砖  ·  最高 ' + best + ' 层');
-      ctx.fillText(sub, W * 0.5, H * 0.185);
+    if (active) drawIsoBox(active, 0.98);
+
+    // Falling 3D cut debris
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const db = debris[i];
+      db.x += db.vx * dt; db.z += db.vz * dt;
+      db.vy -= 3.6 * dt; db.y += db.vy * dt;
+      db.alpha -= dt * 1.05;
+      if (db.alpha <= 0.01) { debris.splice(i, 1); continue; }
+      drawIsoBox(db, db.alpha);
+    }
+
+    // Ultra-clean frosted HUD badge
+    if (!cfg.hideHud) {
+      ctx.save();
+      const label = `FLOOR ${score}   ·   BEST ${best}` + (combo > 1 ? `   ·   PERFECT ${combo}x` : '');
+      ctx.font = '600 12px -apple-system, "PingFang SC", "Segoe UI", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const hw = tw + 34, hh = 28, hx = (W - hw) * 0.5, hy = 24;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(hx, hy, hw, hh, 14) : ctx.rect(hx, hy, hw, hh);
+      ctx.fillStyle = 'rgba(18,22,42,0.38)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,244,228,0.22)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = 'rgba(255,248,240,0.92)';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(label, W * 0.5, hy + hh * 0.5 + 0.5);
+      ctx.restore();
     }
   }
 
+  function reportSchema() {
+    window.parent.postMessage({
+      type: 'luminous:schema',
+      interactive: true,
+      controls: [
+        { id: 'sky', label: '云端天色', type: 'select', options: ['暮光霞云', '樱霞梦境', '苍穹碧空'], default: '0' },
+        { id: 'auto', label: '闲置自建', type: 'toggle', default: '1' },
+        { id: 'hideHud', label: '隐藏分数', type: 'toggle', default: '0' }
+      ]
+    }, '*');
+  }
+
   window.addEventListener('message', e => {
-    const d = e.data;
-    if (!d || typeof d !== 'object') return;
-    if (d.type === 'luminous:config') {
-      if (typeof d.speed === 'number') speed = d.speed;
-      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
-      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
-    } else if (d.type === 'luminous:props' && d.values) {
-      props = Object.assign(props, d.values);
+    const d = e.data; if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:params' && d.values) {
+      for (const k in d.values) if (k in cfg) cfg[k] = Number(d.values[k]);
     } else if (d.type === 'luminous:pointer') {
-      ptr.active = !!d.active; ptr.down = !!d.down;
+      ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
     } else if (d.type === 'luminous:pause') {
       paused = !!d.paused; lastTs = 0;
     }
@@ -292,6 +340,4 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   reportSchema();
   requestAnimationFrame(frame);
 })();
-</script>
-</body>
-</html>
+</script></body></html>

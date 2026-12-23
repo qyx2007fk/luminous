@@ -1,191 +1,108 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#020604;font-family:"SF Mono","Cascadia Code","JetBrains Mono","Menlo",monospace}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
-</style>
-</head>
-<body>
-<canvas id="c"></canvas>
-<script>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{margin:0;padding:0;box-sizing:border-box}html,body,canvas{width:100%;height:100%;overflow:hidden;display:block;background:#020308}</style></head>
+<body><canvas id="gl"></canvas><script>
 (() => {
-  const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const canvas = document.getElementById('gl');
+  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+  const cfg = { theme: 0, speed: 55, bloom: 65, parallax: 65 };
+  let W = 1280, H = 720, t = 0, lastTs = 0, paused = false;
+  let ptr = { x: 0.5, y: 0.5, active: false, down: false }, wasDown = false;
+  let smooth = { x: 0.5, y: 0.5 };
+  let audioLevel = 0, pulse = 0;
 
-  const THEMES = [
-    { bg: '#020704', head: '#e6fff0', main: [46, 232, 118], glow: 'rgba(60,255,140,' }, // 经典黑客绿
-    { bg: '#02060b', head: '#e8fbff', main: [56, 212, 248], glow: 'rgba(80,224,255,' }, // 赛博冰蓝
-    { bg: '#080502', head: '#fff6e0', main: [248, 178, 62], glow: 'rgba(255,186,74,' }, // 琥珀终端
-    { bg: '#08030c', head: '#ffe8fa', main: [228, 98, 255], glow: 'rgba(232,108,255,' } // 霓虹紫罗兰
-  ];
-  const CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン';
-
-  let props = { theme: '0', density: '70', mouse: '1', _clock: '1', _music: '1' };
-  let speed = 1, maxFps = 60, quality = 1.5, paused = false;
-  let ptr = { x: 0.5, y: 0.5, active: false, down: false, wasDown: false };
-  let audio = { bass: 0, beat: 0, active: false };
-  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0;
-
-  let streams = [];
-  const pulses = [];
-
-  function reportSchema() {
-    parent.postMessage({
-      type: 'luminous:schema',
-      interactive: true,
-      controls: [
-        { id: 'theme', label: '终端配色', type: 'select', options: ['经典绿', '赛博蓝', '琥珀金', '霓虹紫'], default: '0' },
-        { id: 'density', label: '代码密度', type: 'slider', min: 25, max: 100, default: '70' },
-        { id: 'mouse', label: '引力扰动', type: 'toggle', default: '1' },
-        { id: '_clock', label: '桌面时钟', type: 'select', options: ['关闭', '极简', '纤细', '大字'], default: '1' },
-        { id: '_music', label: '音乐胶囊', type: 'toggle', default: '1' }
-      ]
-    }, '*');
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    return s;
   }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 aPos;\nvarying vec2 vUv;\nvoid main() {\n  vUv = aPos * 0.5 + 0.5;\n  gl_Position = vec4(aPos, 0.0, 1.0);\n}'));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, 'precision highp float;\nvarying vec2 vUv;\nuniform float uTime;\nuniform vec2 uRes;\nuniform vec2 uMouse;\nuniform float uAudio;\nuniform float uPulse;\nuniform float uTheme;\nuniform float uSpeed;\nuniform float uBloom;\nuniform float uParallax;\n\nfloat hash21(vec2 p) {\n  p = fract(p * vec2(123.34, 456.21));\n  p += dot(p, p + 45.32);\n  return fract(p.x * p.y);\n}\n\nfloat hash31(vec3 p) {\n  p = fract(p * 0.1031);\n  p += dot(p, p.yzx + 33.33);\n  return fract((p.x + p.y) * p.z);\n}\n\nfloat vnoise3(vec3 p) {\n  vec3 i = floor(p);\n  vec3 f = fract(p);\n  f = f * f * (3.0 - 2.0 * f);\n  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));\n  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));\n  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));\n  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));\n  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));\n  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));\n  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));\n  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));\n  float nx00 = mix(n000, n100, f.x);\n  float nx10 = mix(n010, n110, f.x);\n  float nx01 = mix(n001, n101, f.x);\n  float nx11 = mix(n011, n111, f.x);\n  return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);\n}\n\nfloat fbm3(vec3 p) {\n  float v = 0.0;\n  float a = 0.54;\n  for (int i = 0; i < 3; i++) {\n    v += a * vnoise3(p);\n    p = p * 2.09 + vec3(13.7, -9.2, 5.4);\n    a *= 0.48;\n  }\n  return v;\n}\n\nvec3 palette(float t, float theme) {\n  // 0: Gargantua Gold, 1: Sapphire Quasar, 2: Amethyst Singularity, 3: Crimson Corona\n  vec3 cHot, cMid, cOuter;\n  if (theme < 0.5) {\n    cHot   = vec3(1.00, 0.96, 0.86);\n    cMid   = vec3(1.00, 0.60, 0.22);\n    cOuter = vec3(0.55, 0.14, 0.05);\n  } else if (theme < 1.5) {\n    cHot   = vec3(0.92, 0.98, 1.00);\n    cMid   = vec3(0.24, 0.68, 1.00);\n    cOuter = vec3(0.08, 0.14, 0.50);\n  } else if (theme < 2.5) {\n    cHot   = vec3(1.00, 0.92, 1.00);\n    cMid   = vec3(0.76, 0.34, 0.98);\n    cOuter = vec3(0.26, 0.06, 0.44);\n  } else {\n    cHot   = vec3(1.00, 0.90, 0.72);\n    cMid   = vec3(0.96, 0.26, 0.14);\n    cOuter = vec3(0.42, 0.03, 0.06);\n  }\n  vec3 col = mix(cOuter, cMid, smoothstep(0.0, 0.52, t));\n  col = mix(col, cHot, smoothstep(0.48, 1.0, t));\n  return col;\n}\n\nvec3 starfield(vec3 dir, float theme) {\n  vec3 col = vec3(0.006, 0.008, 0.016);\n  // Subtle galactic dust band\n  float gal = exp(-pow(dir.y * 2.8 + dir.x * 0.65, 2.0) * 3.8);\n  float dust = fbm3(dir * 4.5 + vec3(1.2, 0.4, -2.1));\n  vec3 nebTint = theme < 0.5 ? vec3(0.16, 0.11, 0.08)\n               : theme < 1.5 ? vec3(0.06, 0.13, 0.22)\n               : theme < 2.5 ? vec3(0.14, 0.07, 0.20)\n               :               vec3(0.18, 0.07, 0.08);\n  col += nebTint * gal * dust * 0.55;\n\n  // Two scales of crisp pinpoint stars\n  vec2 sp = vec2(atan(dir.z, dir.x), asin(clamp(dir.y, -1.0, 1.0)));\n  for (int layer = 0; layer < 2; layer++) {\n    float scale = layer == 0 ? 115.0 : 210.0;\n    vec2 g = sp * scale;\n    vec2 id = floor(g);\n    vec2 f = fract(g) - 0.5;\n    float rnd = hash21(id + float(layer) * 71.3);\n    if (rnd > (layer == 0 ? 0.968 : 0.982)) {\n      vec2 offs = vec2(hash21(id + 17.1), hash21(id + 43.7)) - 0.5;\n      float d = length(f - offs * 0.62);\n      float bright = smoothstep(0.16, 0.0, d);\n      float tw = 0.72 + 0.28 * sin(uTime * (1.2 + rnd * 3.0) + rnd * 62.8);\n      vec3 sc = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.90, 0.76), fract(rnd * 37.3));\n      col += sc * bright * bright * tw * (layer == 0 ? 1.15 : 0.75);\n    }\n  }\n  return col;\n}\n\nvec3 aces(vec3 x) {\n  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n}\n\nvoid main() {\n  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;\n\n  // Camera orbit (gentle breathing + mouse parallax), pulled back to frame full lensed arcs\n  float yaw = (uMouse.x - 0.5) * 0.52 * uParallax + sin(uTime * 0.06) * 0.06;\n  float pitch = 0.145 + (0.5 - uMouse.y) * 0.25 * uParallax + cos(uTime * 0.05) * 0.02;\n  float camDist = 11.4;\n\n  vec3 ro = vec3(\n    sin(yaw) * cos(pitch),\n    sin(pitch),\n    cos(yaw) * cos(pitch)\n  ) * camDist;\n\n  vec3 target = vec3(0.0, -0.02, 0.0);\n  vec3 fwd = normalize(target - ro);\n  vec3 worldUp = normalize(vec3(0.13, 0.99, 0.0)); // Cinematic slight Dutch tilt\n  vec3 right = normalize(cross(fwd, worldUp));\n  vec3 up = cross(right, fwd);\n  vec3 rd = normalize(fwd * 1.62 + right * p.x + up * p.y);\n\n  // Schwarzschild geodesic raymarch (64 adaptive steps for silky 60fps)\n  vec3 pos = ro;\n  vec3 dir = rd;\n  float rs = 1.00;\n  float diskInner = 1.54;\n  float diskOuter = 5.40;\n  float spinT = uTime * (0.28 + uSpeed * 0.45);\n  float audioBoost = 1.0 + uAudio * 0.52 + uPulse * 0.72;\n\n  vec3 accum = vec3(0.0);\n  float photonGlow = 0.0;\n  bool absorbed = false;\n\n  for (int i = 0; i < 64; i++) {\n    float r = length(pos);\n    if (r < rs) {\n      absorbed = true;\n      break;\n    }\n    if (r > 20.0) break;\n\n    float eqDist = abs(pos.y);\n    float stepLen = clamp(min(r * 0.135, eqDist * 0.62 + 0.065), 0.055, 0.48);\n\n    vec3 h = cross(pos, dir);\n    float h2 = dot(h, h);\n    vec3 accel = -1.5 * rs * h2 * pos / pow(r, 5.0);\n    vec3 nextDir = normalize(dir + accel * stepLen);\n    vec3 nextPos = pos + dir * stepLen;\n\n    // Razor-sharp photon ring right at the critical orbit r = 1.5*rs\n    float pr = abs(r - rs * 1.48);\n    photonGlow += exp(-pr * 13.5) * stepLen * 0.28;\n\n    // Thin incandescent accretion disk near y=0\n    if (r > diskInner * 0.94 && r < diskOuter * 1.04 && eqDist < 0.26) {\n      float radial = clamp((r - diskInner) / (diskOuter - diskInner), 0.0, 1.0);\n      float thickness = mix(0.026, 0.115, radial);\n      float vert = exp(-pow(pos.y / thickness, 2.0));\n\n      float ang = atan(pos.z, pos.x);\n      float swirl = ang + 5.2 / sqrt(max(r, 0.6)) - spinT * (1.8 / pow(r, 0.62));\n      vec3 sampleP = vec3(cos(swirl) * r * 1.05, pos.y * 4.5, sin(swirl) * r * 1.05);\n      float n1 = fbm3(sampleP * 1.25);\n      float rings = 0.54 + 0.46 * sin(r * 13.0 - n1 * 5.2);\n      float filament = smoothstep(0.18, 0.84, n1 * 0.95 + 0.12) * rings;\n\n      float rMask = smoothstep(0.0, 0.065, radial) * pow(1.0 - radial, 1.85);\n\n      vec3 tangent = normalize(vec3(-pos.z, 0.0, pos.x));\n      float doppler = dot(tangent, -rd);\n      float beam = mix(0.45, 1.85, clamp(doppler * 0.5 + 0.5, 0.0, 1.0));\n\n      float temp = clamp((1.0 - radial * 0.80) * 0.78 + filament * 0.34 + doppler * 0.22, 0.0, 1.0);\n      vec3 dCol = palette(temp, uTheme);\n\n      float density = vert * rMask * (0.24 + filament * 1.35) * beam * stepLen * 2.35;\n      accum += dCol * density * audioBoost;\n    }\n\n    pos = nextPos;\n    dir = nextDir;\n  }\n\n  // Deep pitch-black event horizon shadow vs gravitationally lensed starfield\n  vec3 col = vec3(0.0);\n  if (!absorbed) {\n    col = starfield(dir, uTheme);\n    // Subtle outer corona ONLY outside the black hole shadow!\n    float screenR = length(p);\n    float corona = exp(-screenR * 3.4) * smoothstep(0.16, 0.34, screenR) * 0.24 * (0.55 + uBloom * 0.65) * audioBoost;\n    col += palette(0.48, uTheme) * corona;\n    // Sharp luminous photon ring hugging the black horizon edge\n    vec3 ringCol = palette(0.88, uTheme);\n    float halo = pow(clamp(photonGlow, 0.0, 3.0), 1.4) * (0.55 + uBloom * 0.65) * audioBoost;\n    col += ringCol * halo * 0.55;\n  }\n\n  // Add volumetric accretion plasma (passes cleanly IN FRONT of the black shadow!)\n  col += accum * (0.90 + uBloom * 0.42);\n\n  // Subtle horizontal anamorphic cinematic streak outside the dark upper shadow\n  float streak = exp(-abs(p.y + p.x * 0.13) * 32.0) * exp(-abs(p.x) * 2.2) * 0.15 * uBloom * audioBoost;\n  col += palette(0.76, uTheme) * streak * (absorbed ? 0.22 : 1.0);\n\n  // Filmic tone mapping & crisp deep space contrast\n  col = aces(col * 1.16);\n  col = pow(col, vec3(0.96));\n  float vig = smoothstep(1.38, 0.32, length(p * vec2(0.82, 1.0)));\n  col *= mix(0.68, 1.0, vig);\n\n  gl_FragColor = vec4(col, 1.0);\n}\n'));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
 
-  function rebuildStreams() {
-    streams = [];
-    const colW = Math.max(14, Math.round(18 * dpr));
-    const cols = Math.ceil(W / colW) + 2;
-    for (let i = 0; i < cols; i++) {
-      const layer = (i % 3 === 0) ? 2 : (i % 2 === 0 ? 1 : 0); // 0 far, 1 mid, 2 near
-      const len = 10 + Math.floor(Math.random() * 18);
-      const glyphs = Array.from({ length: len }, () => CHARS[Math.floor(Math.random() * CHARS.length)]);
-      streams.push({
-        x: i * colW,
-        y: Math.random() * H * 1.4 - H * 0.4,
-        layer,
-        size: (layer === 0 ? 11 : layer === 1 ? 14 : 18) * dpr,
-        spd: (layer === 0 ? 55 : layer === 1 ? 105 : 170) * dpr * (0.75 + Math.random() * 0.5),
-        glyphs,
-        mutTimer: Math.random() * 0.2
-      });
-    }
-  }
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const locPos = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(locPos);
+  gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+  const u = {
+    time: gl.getUniformLocation(prog, 'uTime'),
+    res: gl.getUniformLocation(prog, 'uRes'),
+    mouse: gl.getUniformLocation(prog, 'uMouse'),
+    audio: gl.getUniformLocation(prog, 'uAudio'),
+    pulse: gl.getUniformLocation(prog, 'uPulse'),
+    theme: gl.getUniformLocation(prog, 'uTheme'),
+    speed: gl.getUniformLocation(prog, 'uSpeed'),
+    bloom: gl.getUniformLocation(prog, 'uBloom'),
+    parallax: gl.getUniformLocation(prog, 'uParallax')
+  };
 
   function resize() {
-    dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.min(1.5, quality) / 1.25);
-    W = Math.max(1, Math.floor(innerWidth * dpr));
-    H = Math.max(1, Math.floor(innerHeight * dpr));
+    // Cap pixel ratio at 1.25 for butter-smooth 60fps raymarching on 4K/Retina screens
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    W = Math.max(2, Math.round(window.innerWidth * dpr));
+    H = Math.max(2, Math.round(window.innerHeight * dpr));
     canvas.width = W; canvas.height = H;
-    rebuildStreams();
+    gl.viewport(0, 0, W, H);
   }
-  addEventListener('resize', resize);
+  window.addEventListener('resize', resize);
   resize();
 
   function frame(ts) {
     requestAnimationFrame(frame);
     if (paused) return;
-    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
     const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
     lastTs = ts;
-    t += dt * speed;
+    t += dt;
 
-    const theme = THEMES[Math.max(0, Math.min(THEMES.length - 1, parseInt(props.theme || '0', 10) || 0))];
-    const dens = (parseFloat(props.density || '70') || 70) / 100;
-    const mouseOn = props.mouse !== '0';
+    if (ptr.down && !wasDown) pulse = 1.0;
+    wasDown = ptr.down;
+    pulse = Math.max(0, pulse - dt * 1.45);
 
-    if (mouseOn && ptr.active && ptr.down && !ptr.wasDown) {
-      pulses.push({ x: ptr.x * W, y: ptr.y * H, r: 10, alpha: 0.9 });
-    }
-    ptr.wasDown = ptr.down;
-    if (audio.active && audio.beat > 0.56 && pulses.length < 3) {
-      pulses.push({ x: W * 0.5, y: H * 0.5, r: 20, alpha: 0.55 });
-    }
+    const tx = ptr.active ? ptr.x : 0.5;
+    const ty = ptr.active ? ptr.y : 0.5;
+    smooth.x += (tx - smooth.x) * Math.min(1, dt * 3.0);
+    smooth.y += (ty - smooth.y) * Math.min(1, dt * 3.0);
 
-    ctx.fillStyle = theme.bg;
-    ctx.fillRect(0, 0, W, H);
+    gl.uniform1f(u.time, t);
+    gl.uniform2f(u.res, W, H);
+    gl.uniform2f(u.mouse, smooth.x, smooth.y);
+    gl.uniform1f(u.audio, audioLevel);
+    gl.uniform1f(u.pulse, pulse);
+    gl.uniform1f(u.theme, cfg.theme);
+    gl.uniform1f(u.speed, cfg.speed / 100);
+    gl.uniform1f(u.bloom, cfg.bloom / 100);
+    gl.uniform1f(u.parallax, cfg.parallax / 100);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
 
-    // Subtle deep radial core glow
-    const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
-    bg.addColorStop(0, theme.glow + (0.06 + (audio.active ? audio.bass * 0.08 : 0)).toFixed(3) + ')');
-    bg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-
-    const mx = ptr.x * W, my = ptr.y * H;
-    const activeCount = Math.floor(streams.length * (0.35 + dens * 0.65));
-    const speedBoost = 1.0 + (audio.active ? audio.bass * 0.7 : 0);
-
-    for (let i = 0; i < activeCount; i++) {
-      const st = streams[i];
-      st.y += st.spd * dt * speed * speedBoost;
-      st.mutTimer -= dt * speed;
-      if (st.mutTimer <= 0) {
-        st.mutTimer = 0.07 + Math.random() * 0.14;
-        const idx = Math.floor(Math.random() * st.glyphs.length);
-        st.glyphs[idx] = CHARS[Math.floor(Math.random() * CHARS.length)];
-      }
-      const totalH = st.glyphs.length * st.size * 1.08;
-      if (st.y - totalH > H + 20) {
-        st.y = -Math.random() * H * 0.35;
-      }
-
-      const baseAlpha = st.layer === 0 ? 0.28 : st.layer === 1 ? 0.58 : 0.92;
-      ctx.font = (st.layer === 2 ? '600 ' : '400 ') + st.size.toFixed(0) + 'px "SF Mono","Menlo","Consolas",monospace';
-      ctx.textAlign = 'center';
-
-      for (let g = 0; g < st.glyphs.length; g++) {
-        const gy = st.y - g * st.size * 1.08;
-        if (gy < -st.size || gy > H + st.size) continue;
-        let gx = st.x;
-        let boost = 0;
-        if (mouseOn && ptr.active) {
-          const dx = gx - mx, dy = gy - my;
-          const d2 = dx * dx + dy * dy;
-          const R = 135 * dpr;
-          if (d2 < R * R && d2 > 1) {
-            const dist = Math.sqrt(d2);
-            const f = (1 - dist / R);
-            gx += (dx / dist) * f * 26 * dpr;
-            boost = f * 0.55;
-          }
-        }
-        for (const p of pulses) {
-          const d = Math.abs(Math.hypot(gx - p.x, gy - p.y) - p.r);
-          if (d < 40 * dpr) boost = Math.max(boost, (1 - d / (40 * dpr)) * p.alpha);
-        }
-
-        const fade = Math.pow(1 - g / st.glyphs.length, 1.35);
-        if (g === 0) {
-          ctx.fillStyle = theme.head;
-          ctx.globalAlpha = Math.min(1, baseAlpha + 0.12);
-          ctx.shadowColor = theme.glow + '0.9)';
-          ctx.shadowBlur = 12 * dpr;
-          ctx.fillText(st.glyphs[g], gx, gy);
-          ctx.shadowBlur = 0;
-        } else {
-          ctx.fillStyle = boost > 0.35 ? theme.head : ('rgb(' + theme.main[0] + ',' + theme.main[1] + ',' + theme.main[2] + ')');
-          ctx.globalAlpha = Math.min(1, fade * baseAlpha + boost * 0.55);
-          ctx.fillText(st.glyphs[g], gx, gy);
-        }
-      }
-    }
-    ctx.globalAlpha = 1;
-
-    for (let i = pulses.length - 1; i >= 0; i--) {
-      pulses[i].r += dt * 460 * dpr;
-      pulses[i].alpha -= dt * 0.95;
-      if (pulses[i].alpha <= 0) pulses.splice(i, 1);
-    }
+  function reportSchema() {
+    window.parent.postMessage({
+      type: 'luminous:schema',
+      interactive: true,
+      controls: [
+        { id: 'theme', label: '星域色调', type: 'select', options: ['卡冈图雅金', '蓝巨星视界', '紫晶星涡', '炽焰日冕'], default: '0' },
+        { id: 'speed', label: '吸积盘转速', type: 'slider', min: 10, max: 100, default: '55' },
+        { id: 'bloom', label: '引力光晕', type: 'slider', min: 10, max: 100, default: '65' },
+        { id: 'parallax', label: '视角跟随', type: 'slider', min: 0, max: 100, default: '65' }
+      ]
+    }, '*');
   }
 
   window.addEventListener('message', e => {
-    const d = e.data;
-    if (!d || typeof d !== 'object') return;
-    if (d.type === 'luminous:config') {
-      if (typeof d.speed === 'number') speed = d.speed;
-      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
-      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
-    } else if (d.type === 'luminous:props' && d.values) {
-      props = Object.assign(props, d.values);
+    const d = e.data; if (!d || typeof d !== 'object') return;
+    if (d.type === 'luminous:params' && d.values) {
+      for (const k in d.values) if (k in cfg) cfg[k] = Number(d.values[k]);
     } else if (d.type === 'luminous:pointer') {
       ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
     } else if (d.type === 'luminous:audio') {
-      audio = d;
+      const v = (d.bass || 0) * 0.7 + (d.energy || 0) * 0.3;
+      audioLevel += (v - audioLevel) * 0.25;
     } else if (d.type === 'luminous:pause') {
       paused = !!d.paused; lastTs = 0;
     }
@@ -194,6 +111,4 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   reportSchema();
   requestAnimationFrame(frame);
 })();
-</script>
-</body>
-</html>
+</script></body></html>
