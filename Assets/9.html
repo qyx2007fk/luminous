@@ -3,86 +3,223 @@
 <body><canvas id="c"></canvas><script>
 (() => {
   const disp = document.getElementById('c'), dctx = disp.getContext('2d');
-  // Crisp 32-bit cozy indie-game pixel canvas (320x180 logical pixels -> razor sharp on 16:9!)
-  const PW = 320, PH = 180;
+  // 240x135 exact 16:9 cozy pixel-art canvas (chunky, expressive Neko Atsume / Celeste proportions,
+  // blitted at FULL native Retina DPR >= 2.0 with imageSmoothingEnabled=false -> razor-sharp 224+ PPI!)
+  const PW = 240, PH = 135;
   const off = document.createElement('canvas');
   off.width = PW; off.height = PH;
   const g = off.getContext('2d');
   g.imageSmoothingEnabled = false;
 
-  const cfg = { pet: 0, room: 0, yarn: 0, audioReact: 1 };
-  // pet: 0=橘白小猫, 1=软萌小狮子, 2=三花小猫
+  const cfg = { pet: 0, room: 0, yarn: 0 };
+  // pet:  0=橘白小猫, 1=软萌小狮子, 2=三花小猫
   // room: 0=暖阳木屋, 1=星夜地毯, 2=春日草坪
   // yarn: 0=草莓红, 1=晴空蓝, 2=奶油黄, 3=薄荷绿
-  let W = 1280, H = 720, t = 0, lastTs = 0, paused = false;
+  let W = 1280, H = 720, dpr = 2, quality = 1.5;
+  let t = 0, lastTs = 0, paused = false;
   let ptr = { x: 0.68, y: 0.62, active: false, down: false }, wasDown = false;
-  let audioLevel = 0;
 
-  // Center sitting anchor for the stationary pet
-  const PET_X = 160, PET_BASE_Y = 144;
-  // Yarn ball state + magnetic paw-snap state
-  let mousePx = { x: 222, y: 126 };
-  let yarn = { x: 222, y: 126, vx: 0, vy: 0, roll: 0 };
-  let snapped = false;
-  let snapBlend = 0;      // 0..1 smooth paw raise & hug blend
-  let happyTimer = 0;     // squinting ^ ^ happy face timer
-  let blinkTimer = 3.2;
-  let blinkDur = 0;
-  let earTwitch = 0;
-  let headOff = { x: 0, y: 0 };
-  let eyeOff = { x: 0, y: 0 };
+  const PET_X = 120, PET_BASE_Y = 109;
+  let mousePx = { x: 168, y: 96 };
+  let yarn = { x: 168, y: 96, roll: 0 };
+  let snapped = false, snapBlend = 0, happyTimer = 0;
+  let blinkTimer = 3.0, blinkDur = 0, earTwitch = 0;
+  let headOff = { x: 0, y: 0 }, eyeOff = { x: 0, y: 0 };
 
-  // Verlet chain for trailing wavy pixel yarn string (11 nodes)
-  const rope = Array.from({ length: 11 }, (_, i) => ({ x: 222 + i * 3, y: 126 + i }));
+  const rope = Array.from({ length: 10 }, (_, i) => ({ x: 168 + i * 2.5, y: 96 + i * 0.8 }));
   const hearts = [];
-  const dust = Array.from({ length: 26 }, () => ({
-    x: Math.random() * PW,
-    y: Math.random() * PH,
-    vx: 1.5 + Math.random() * 2.5,
-    vy: -1.0 - Math.random() * 1.8,
-    ph: Math.random() * 6.28
+  const dust = Array.from({ length: 18 }, () => ({
+    x: Math.random() * PW, y: Math.random() * PH,
+    vx: 1.0 + Math.random() * 1.6, vy: -0.7 - Math.random() * 1.2, ph: Math.random() * 6.28
   }));
 
   const YARN_COLORS = [
-    { hi: '#ff9eb5', mid: '#ea4c6f', dark: '#a82247', line: '#ffd0dc' }, // 草莓红
-    { hi: '#9ce6ff', mid: '#3a9ee8', dark: '#1c5a9c', line: '#d4f4ff' }, // 晴空蓝
-    { hi: '#fff1a8', mid: '#f2b830', dark: '#b87614', line: '#fff9d6' }, // 奶油黄
-    { hi: '#a8f7dc', mid: '#38c796', dark: '#1a7a5c', line: '#dcfef2' }  // 薄荷绿
+    { hi: '#ffb0c4', mid: '#e85678', dark: '#a62a4b', line: '#ffdbe4', out: '#4a1d28' }, // 草莓红
+    { hi: '#a8e6ff', mid: '#48a4e8', dark: '#2462a3', line: '#dbf5ff', out: '#1b2c4a' }, // 晴空蓝
+    { hi: '#fff4b5', mid: '#f0b83a', dark: '#b87a1c', line: '#fffbe0', out: '#4a3114' }, // 奶油黄
+    { hi: '#b5f7e0', mid: '#44c498', dark: '#217d60', line: '#e2fff5', out: '#173d32' }  // 薄荷绿
+  ];
+
+  // =========================================================================
+  // HAND-CRAFTED PIXEL-ART SPRITE MATRICES (Neko Atsume / Stardew Kawaii!)
+  // Legend:
+  //   '.' transparent   'o' warm dark outline
+  //   'b' base fur      'h' fur highlight     's' fur shadow
+  //   'w' cream/white   'd' cream shadow      'p' pink inner ear / nose
+  //   't' tabby/patch1  'k' patch2 (calico)   'm' lion mane   'M' mane hi   'n' mane dark
+  // =========================================================================
+
+  // Stationary Sitting Chubby Cat Body (28 wide x 20 tall, anchor at center-bottom)
+  const SPR_BODY_CAT = [
+    ".........oooooooooo.........",
+    ".......oobbbwwwwbbboo.......",
+    "......obbbbwwwwwwbbbbo......",
+    ".....obttbwwwwwwwwbttbo.....",
+    "....obbbbbwwwwwwwwbbbbbo....",
+    "....obbbbwwwwwwwwwwbbbbo....",
+    "...obttbbwwwwwwwwwwbbttbo...",
+    "...obbbbbwwwwwwwwwwbbbbbo...",
+    "...obbbbbwwwwwwwwwwbbbbbo...",
+    "..osbbbbbwwwwwwwwwwbbbbbs...",
+    "..osbbbbbbwwwwwwwwbbbbbso...",
+    "..osbbbbbbwwwwwwwwbbbbbso...",
+    "..osssbbbbbwwwwwwbbbbbssso..",
+    "..oosssbbbbwwwwwwbbbbsssoo..",
+    "...oosssbbbbwwwwbbbbsssoo...",
+    "....ooosssbbbbbbbbsssooo....",
+    "....oowwwoossssssoowwwoo....",
+    "...owwwwwwoooooooowwwwwwo...",
+    "...owwwwwwo......owwwwwwo...",
+    "....oooooo........oooooo...."
+  ];
+
+  // Stationary Sitting Chubby Lion Cub Body (28 wide x 20 tall)
+  const SPR_BODY_LION = [
+    ".........oooooooooo.........",
+    ".......oobbbwwwwbbboo.......",
+    "......obbbbwwwwwwbbbbo......",
+    ".....obbbbwwwwwwwwbbbbo.....",
+    "....ohbbbbwwwwwwwwbbbbbo....",
+    "....obbbbwwwwwwwwwwbbbbo....",
+    "...ohbbbbwwwwwwwwwwbbbbbo...",
+    "...obbbbbwwwwwwwwwwbbbbbo...",
+    "...obbbbbwwwwwwwwwwbbbbbo...",
+    "..osbbbbbwwwwwwwwwwbbbbso...",
+    "..osbbbbbbwwwwwwwwbbbbbso...",
+    "..osbbbbbbwwwwwwwwbbbbbso...",
+    "..osssbbbbbwwwwwwbbbbbssso..",
+    "..oosssbbbbwwwwwwbbbbsssoo..",
+    "...oosssbbbbwwwwbbbbsssoo...",
+    "....ooosssbbbbbbbbsssooo....",
+    "....oowwwoossssssoowwwoo....",
+    "...owwwwwwoooooooowwwwwwo...",
+    "...owwwwwwo......owwwwwwo...",
+    "....oooooo........oooooo...."
+  ];
+
+  // Kawaii Chubby Kitten Head with tucked perky ears & fluffy cheeks (30 wide x 24 tall)
+  const SPR_HEAD_CAT = [
+    "....ooo................ooo....",
+    "...obboo..............oobbo...",
+    "...obpboo............oobpbo...",
+    "..obbppboooooooooooooobppbo...",
+    "..obbpppbohhhhhhhhhhobpppbo...",
+    "..obbppbbhhtbhtbhtbhhbbppbo...",
+    "..obbbbbhhhtbhtbhtbhhhbbbbo...",
+    "...obbbbhhhhhhhhhhhhhhbbbbo...",
+    "..obbbbbbbbbbbbbbbbbbbbbbbo...",
+    "..obbbbbbbbbbbbbbbbbbbbbbbo...",
+    ".obbbbbbbbbbbbbbbbbbbbbbbbbo..",
+    ".obttbbbbbbbbbbbbbbbbbbttbbo..",
+    ".obbbbbbbbbbbbbbbbbbbbbbbbbo..",
+    ".obttbbbbbbbbbbbbbbbbbbttbbo..",
+    ".obbbbbbbbwwwwwwwwbbbbbbbbbo..",
+    ".osbbbbbbwwwwwwwwwwbbbbbbbso..",
+    "..osbbbbwwwwwwwwwwwwbbbbbso...",
+    "..osbbbbwwwwwwwwwwwwbbbbbso...",
+    "...osbbbbwwwwwwwwwwbbbbbso....",
+    "....oosbbbwwwwwwwwbbbssso.....",
+    "......ooosbbbbbbbbssooo.......",
+    ".........oooooooooo..........."
+  ];
+
+  // Kawaii Calico Kitten Head (asymmetric warm ginger 't' & charcoal 'k' patches!)
+  const SPR_HEAD_CALICO = [
+    "....ooo................ooo....",
+    "...ottoo..............ookko...",
+    "...otptoo............ookpko...",
+    "..ottpptooooooooooooookppko...",
+    "..ottppptowwwwwwwwwwokpppko...",
+    "..otttppwwwwwwwwwwwwkkpppko...",
+    "..ottttwwwwwwwwwwwwkkkppkko...",
+    "...otttwwwwwwwwwwwwkkkkkkko...",
+    "..otttwwwwwwwwwwwwwwkkkkkko...",
+    "..otttwwwwwwwwwwwwwwwkkkkko...",
+    ".otttwwwwwwwwwwwwwwwwwkkkkko..",
+    ".otttwwwwwwwwwwwwwwwwwwkkkko..",
+    ".ottwwwwwwwwwwwwwwwwwwwwkkko..",
+    ".owwwwwwwwwwwwwwwwwwwwwwwwko..",
+    ".owwwwwwwwwwwwwwwwwwwwwwwwwo..",
+    ".odwwwwwwwwwwwwwwwwwwwwwwwdo..",
+    "..odwwwwwwwwwwwwwwwwwwwwwdo...",
+    "..odwwwwwwwwwwwwwwwwwwwwwdo...",
+    "...odwwwwwwwwwwwwwwwwwwwdo....",
+    "....oodwwwwwwwwwwwwwwwddo.....",
+    "......oooodddddddddoooo.......",
+    ".........oooooooooo..........."
+  ];
+
+  // Kawaii Chibi Lion Cub Head with plush scalloped cloud-mane & round ears (34 wide x 30 tall!)
+  const SPR_HEAD_LION = [
+    "...........oooo....oooo...........",
+    ".........ooMMMMooooMMMMoo.........",
+    ".......ooMMmmmmMMMMmmmmMMoo.......",
+    ".....ooMMmmmmmmmmmmmmmmmmMMoo.....",
+    "....oMMmmmooMMMMMMMMoommmMMo......",
+    "...oMMmmobboMMmmmmMMobbommMMo.....",
+    "..oMMmmobppboMmmmmMobppbommMMo....",
+    "..oMmmmobbpbboooooobbpbbonmmMo....",
+    ".oMMmmmmobbbbbhhhhbbbbbonmmmMMo...",
+    ".oMmmmmmobbbhhhhhhhhbbbonmmmmMo...",
+    "oMMmmmmobbbbbbbbbbbbbbbbonmmmMMo..",
+    "oMmmmmmobbbbbbbbbbbbbbbbbonmmmMo..",
+    "oMmmmmmobbbbbbbbbbbbbbbbbonmmmMo..",
+    ".oMmmmmobbbbbbbbbbbbbbbbbonmmMo...",
+    "oMMmmmmobbbbbbbbbbbbbbbbbonmmMMo..",
+    "oMmmmmmobbbbbwwwwwwbbbbbbommmmMo..",
+    "oMmmmmmobbbbwwwwwwwwbbbbbonmmmMo..",
+    ".oMmmmmosbbbwwwwwwwwbbbbsnmmmMo...",
+    ".onmmmmosbbwwwwwwwwwwbbbsnmmmno...",
+    "..onmmmoosbwwwwwwwwwwbbsonmmno....",
+    "..onmmmmoosbbwwwwwwbbssonmmno.....",
+    "...onnmmmooosbbbbbbsssoonmno......",
+    "....oonnmmmooooooooooommnno.......",
+    "......oonnmmmmnnnnmmmmnnoo........",
+    "........ooonnnmmmmnnnooo..........",
+    "...........oooooooooo............."
+  ];
+
+  // Cute Plush Yarn Ball (13x13 hand-pixelled sphere with crisp woven diagonals!)
+  const SPR_YARN = [
+    "....ooooo....",
+    "..oohhmmloo..",
+    ".ohhhmmlmmdo.",
+    ".ohlmmlmmdmo.",
+    "ohllmlmmdmmmo",
+    "ohlmmmdmmddmo",
+    "ommmmdmmddmdo",
+    "ommmdmmddmmdo",
+    "omddmmddmmdmo",
+    ".oddmddmmdmo.",
+    ".odddmddmdo..",
+    "..oodddddo...",
+    "....ooooo...."
   ];
 
   function resize() {
+    const nativeDpr = window.devicePixelRatio || 1;
+    // Always preserve at least full native Retina PPI (>= 2.0 on MacBook Air!)
+    dpr = quality < 0.85 ? Math.max(1.5, nativeDpr * 0.85) : Math.max(nativeDpr, Math.min(3, nativeDpr));
     W = Math.max(2, window.innerWidth);
     H = Math.max(2, window.innerHeight);
-    disp.width = W; disp.height = H;
+    disp.width = Math.round(W * dpr);
+    disp.height = Math.round(H * dpr);
     dctx.imageSmoothingEnabled = false;
   }
   window.addEventListener('resize', resize);
   resize();
 
-  // --- Pixel-art drawing primitives (integer coordinates only!) ---
-  function px(x, y, col) {
-    g.fillStyle = col;
-    g.fillRect(Math.round(x), Math.round(y), 1, 1);
-  }
-  function rect(x, y, w, h, col) {
-    g.fillStyle = col;
-    g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-  }
+  function px(x, y, col) { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), 1, 1); }
+  function rect(x, y, w, h, col) { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
   function ellip(cx, cy, rx, ry, col) {
     g.fillStyle = col;
-    const x0 = Math.floor(cx - rx), x1 = Math.ceil(cx + rx);
-    const y0 = Math.floor(cy - ry), y1 = Math.ceil(cy + ry);
-    for (let y = y0; y <= y1; y++) {
+    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
       const ny = (y - cy) / ry;
       if (ny * ny > 1) continue;
       const span = Math.sqrt(Math.max(0, 1 - ny * ny)) * rx;
       const sx = Math.round(cx - span), ex = Math.round(cx + span);
       if (ex >= sx) g.fillRect(sx, y, ex - sx + 1, 1);
     }
-  }
-  function ellipOutline(cx, cy, rx, ry, fill, outline) {
-    ellip(cx, cy, rx + 1, ry + 1, outline);
-    ellip(cx, cy, rx, ry, fill);
   }
   function pixelLine(x0, y0, x1, y1, col) {
     g.fillStyle = col;
@@ -98,447 +235,289 @@
       if (e2 < dx) { err += dx; iy0 += sy; }
     }
   }
-
-  // --- Cozy Pixel Environments ---
-  function drawRoom() {
-    if (cfg.room === 0) {
-      // 0: 暖阳木屋 (Cozy sunlit wooden room with big window, bookshelf, potted plant & woven rug!)
-      // Warm cream-apricot wall
-      rect(0, 0, PW, 108, '#f0dec4');
-      rect(0, 0, PW, 24, '#e6cfa8');
-      // Subtle vertical wallpaper stripes
-      for (let x = 0; x < PW; x += 12) rect(x, 0, 2, 108, 'rgba(205,172,130,0.22)');
-      // Wooden wainscoting & baseboard
-      rect(0, 88, PW, 20, '#c48d5a');
-      rect(0, 86, PW, 3, '#a66f3f');
-      rect(0, 86, PW, 1, '#dfb07c');
-      for (let x = 4; x < PW; x += 16) rect(x, 89, 1, 19, '#9e6839');
-      rect(0, 106, PW, 4, '#6e4526');
-
-      // Warm honey-oak wooden floor planks (y = 110..180)
-      rect(0, 110, PW, 70, '#c98e57');
-      for (let y = 110; y < PH; y += 10) {
-        rect(0, y, PW, 1, '#9c6334');
-        rect(0, y + 1, PW, 1, '#d9a16a');
-        const shift = ((y / 10) % 2) * 28;
-        for (let x = shift; x < PW; x += 56) rect(x, y, 1, 10, '#a26a3a');
-      }
-
-      // Big sunlit window on left (x=28..102, y=18..78)
-      rect(25, 15, 80, 66, '#7a4b2a');
-      rect(27, 17, 76, 62, '#a36b3e');
-      rect(30, 20, 70, 56, '#8bd3f7'); // Sky blue
-      rect(30, 50, 70, 26, '#bfe8fc');
-      // Drifting pixel clouds outside window
-      const cx1 = 34 + ((t * 3.5) % 68);
-      const cx2 = 34 + ((t * 2.2 + 36) % 68);
-      g.save(); g.beginPath(); g.rect(30, 20, 70, 56); g.clip();
-      ellip(cx1, 34, 11, 5, '#ffffff'); ellip(cx1 + 7, 32, 7, 4, '#ffffff');
-      ellip(cx2, 46, 9, 4, '#f2faff');
-      // Distant leafy green tree crown outside window
-      ellip(42, 74, 16, 11, '#589c56'); ellip(58, 76, 14, 9, '#6eb563'); ellip(86, 75, 18, 12, '#4d8c4d');
-      g.restore();
-      // Window mullions & sill
-      rect(64, 20, 3, 56, '#8c5630');
-      rect(30, 46, 70, 3, '#8c5630');
-      rect(22, 79, 86, 5, '#8c5630');
-      rect(23, 79, 84, 2, '#cf9a68');
-
-      // Warm sunlit trapezoid falling diagonally onto the floor!
-      g.fillStyle = 'rgba(255,240,185,0.22)';
-      g.beginPath();
-      g.moveTo(30, 84); g.lineTo(100, 84); g.lineTo(156, 168); g.lineTo(66, 168);
-      g.closePath(); g.fill();
-      g.fillStyle = 'rgba(255,248,210,0.12)';
-      g.beginPath();
-      g.moveTo(46, 84); g.lineTo(86, 84); g.lineTo(132, 168); g.lineTo(88, 168);
-      g.closePath(); g.fill();
-
-      // Small framed cat artwork on right wall (x=220..256, y=28..58)
-      rect(218, 26, 40, 34, '#7a4b2a');
-      rect(220, 28, 36, 30, '#f7efe1');
-      rect(223, 31, 30, 24, '#88b6d9');
-      rect(223, 46, 30, 9, '#76ab67');
-      ellip(244, 37, 4, 4, '#ffe588');
-
-      // Potted leafy pixel plant on right floor (x=264, y=100)
-      rect(256, 110, 20, 14, '#c76442');
-      rect(254, 108, 24, 4, '#db7a56');
-      rect(256, 112, 20, 2, '#9c4529');
-      // Swaying pixel leaves
-      const sw = Math.round(Math.sin(t * 1.6) * 1);
-      ellip(266 + sw, 98, 5, 8, '#3f8a4c');
-      ellip(258 + sw, 102, 7, 4, '#56a85c');
-      ellip(275 + sw, 101, 7, 4, '#4e9c56');
-      ellip(262 + sw, 92, 4, 6, '#6bbf69');
-      ellip(271 + sw, 93, 4, 6, '#56a85c');
-
-      // Cozy braided oval cream-and-coral rug in center where our pet sits!
-      ellip(PET_X, PET_BASE_Y + 2, 72, 20, '#a35d42');
-      ellip(PET_X, PET_BASE_Y + 2, 68, 18, '#e8cfa6');
-      ellip(PET_X, PET_BASE_Y + 2, 56, 14, '#d98a64');
-      ellip(PET_X, PET_BASE_Y + 2, 46, 11, '#f4e3c1');
-    } else if (cfg.room === 1) {
-      // 1: 星夜地毯 (Cozy Midnight Study with starry window, warm floor lamp & plush rug!)
-      rect(0, 0, PW, 108, '#1e223d');
-      for (let x = 0; x < PW; x += 14) rect(x, 0, 2, 108, 'rgba(14,16,32,0.35)');
-      rect(0, 88, PW, 20, '#2c2845');
-      rect(0, 86, PW, 3, '#463f6b');
-      rect(0, 106, PW, 4, '#151226');
-      // Dark walnut floor
-      rect(0, 110, PW, 70, '#362730');
-      for (let y = 110; y < PH; y += 10) {
-        rect(0, y, PW, 1, '#241820');
-        rect(0, y + 1, PW, 1, '#45323d');
-      }
-      // Starry night window on left
-      rect(26, 16, 78, 64, '#2c233d');
-      rect(30, 20, 70, 56, '#0d132b');
-      // Crescent moon & twinkling pixel stars
-      ellip(48, 34, 6, 6, '#fff2b8'); ellip(51, 32, 5, 5, '#0d132b');
-      const stars = [[66,28],[84,33],[74,44],[40,56],[90,52],[58,62],[82,66]];
-      for (let i = 0; i < stars.length; i++) {
-        const b = Math.sin(t * 2.4 + i * 1.7) > -0.2 ? '#fff9d6' : '#6982b8';
-        px(stars[i][0], stars[i][1], b);
-      }
-      rect(64, 20, 3, 56, '#3b3052'); rect(30, 46, 70, 3, '#3b3052');
-      rect(23, 79, 84, 4, '#473a61');
-
-      // Warm amber floor lamp on right (x=256)
-      rect(254, 54, 3, 66, '#705845');
-      rect(246, 118, 19, 4, '#594435');
-      // Lampshade
-      g.fillStyle = '#f2b866';
-      g.beginPath(); g.moveTo(246, 36); g.lineTo(265, 36); g.lineTo(271, 54); g.lineTo(240, 54); g.closePath(); g.fill();
-      rect(244, 52, 23, 3, '#ffe7a6');
-      // Warm soft cone of lamplight
-      g.fillStyle = 'rgba(255,204,112,0.13)';
-      g.beginPath(); g.moveTo(240, 54); g.lineTo(271, 54); g.lineTo(316, 166); g.lineTo(185, 166); g.closePath(); g.fill();
-
-      // Cozy burgundy-and-gold midnight rug
-      ellip(PET_X, PET_BASE_Y + 2, 72, 20, '#5c2638');
-      ellip(PET_X, PET_BASE_Y + 2, 66, 17, '#8c3b50');
-      ellip(PET_X, PET_BASE_Y + 2, 54, 13, '#d9a45b');
-      ellip(PET_X, PET_BASE_Y + 2, 48, 11, '#753144');
-    } else {
-      // 2: 春日草坪 (Sunny Pixel Meadow with clouds, rolling hills & swaying daisies!)
-      rect(0, 0, PW, 102, '#8cd3f7');
-      rect(0, 58, PW, 44, '#b8e8fc');
-      // Fluffy pixel clouds
-      const c1 = ((t * 4) % (PW + 60)) - 30;
-      const c2 = ((t * 2.5 + 170) % (PW + 60)) - 30;
-      ellip(c1, 28, 22, 8, '#ffffff'); ellip(c1 + 12, 24, 14, 7, '#ffffff'); ellip(c1 - 12, 30, 12, 6, '#e6f7ff');
-      ellip(c2, 42, 18, 7, '#ffffff'); ellip(c2 + 10, 38, 12, 6, '#ffffff');
-      // Rolling pixel hills
-      ellip(72, 112, 110, 30, '#78c470');
-      ellip(248, 114, 120, 34, '#6ab866');
-      // Sunlit meadow ground
-      rect(0, 104, PW, 76, '#62b35b');
-      rect(0, 126, PW, 54, '#54a34f');
-      // Cozy dappled sunlit grass patch in center
-      ellip(PET_X, PET_BASE_Y + 2, 74, 21, '#75c769');
-      ellip(PET_X, PET_BASE_Y + 2, 54, 14, '#88d678');
-      // Tiny swaying daisies & grass tufts
-      const flowers = [[34,122],[62,150],[96,118],[226,120],[266,144],[288,124],[48,166],[244,164]];
-      for (let i = 0; i < flowers.length; i++) {
-        const fx = flowers[i][0], fy = flowers[i][1];
-        const sw = Math.round(Math.sin(t * 2.2 + i) * 0.8);
-        px(fx, fy + 2, '#3d823b'); px(fx, fy + 1, '#3d823b');
-        px(fx + sw - 1, fy, '#ffffff'); px(fx + sw + 1, fy, '#ffffff');
-        px(fx + sw, fy - 1, '#ffffff'); px(fx + sw, fy + 1, '#ffffff');
-        px(fx + sw, fy, i % 2 === 0 ? '#ffd84d' : '#ff9eb5');
+  function blitSprite(rows, cx, topY, map) {
+    const h = rows.length, w = rows[0].length;
+    const ox = Math.round(cx - w * 0.5), oy = Math.round(topY);
+    for (let r = 0; r < h; r++) {
+      const line = rows[r];
+      for (let c = 0; c < w; c++) {
+        const ch = line[c];
+        if (ch === '.') continue;
+        const col = map[ch];
+        if (col) { g.fillStyle = col; g.fillRect(ox + c, oy + r, 1, 1); }
       }
     }
   }
 
-  // --- Draw Sitting Pixel Pet (Stationary Body + Tracking Head + Articulated Grabbing Paws!) ---
+  // --- Soft, Harmonious Cozy Pixel Environments ---
+  function drawRoom() {
+    if (cfg.room === 0) {
+      // 0: 暖阳木屋 (Warm cozy Japanese pastel sunlit room — softer, cleaner tones!)
+      rect(0, 0, PW, 78, '#f5e8d3');
+      rect(0, 0, PW, 16, '#eddcc0');
+      for (let x = 0; x < PW; x += 10) rect(x, 0, 1, 78, 'rgba(204,174,136,0.22)');
+      // Soft oak wainscot
+      rect(0, 64, PW, 14, '#d9ab7c');
+      rect(0, 63, PW, 2, '#be8d5e');
+      rect(0, 63, PW, 1, '#ebd0ab');
+      for (let x = 4; x < PW; x += 12) rect(x, 65, 1, 13, 'rgba(154,104,62,0.32)');
+      rect(0, 77, PW, 3, '#8c5d3a');
+
+      // Warm smooth oak floor planks (subtle seams, zero harsh grid!)
+      rect(0, 80, PW, 55, '#d9a46c');
+      for (let y = 80; y < PH; y += 9) {
+        rect(0, y, PW, 1, 'rgba(148,96,52,0.38)');
+        rect(0, y + 1, PW, 1, 'rgba(242,205,156,0.35)');
+        const shift = ((y / 9) % 2) * 24;
+        for (let x = shift; x < PW; x += 48) rect(x, y, 1, 9, 'rgba(148,96,52,0.28)');
+      }
+
+      // Sunlit wooden window on left
+      rect(18, 11, 58, 48, '#8a5937');
+      rect(20, 13, 54, 44, '#b57c4e');
+      rect(22, 15, 50, 40, '#9bd9f7');
+      rect(22, 37, 50, 18, '#c7ecfc');
+      const cx1 = 24 + ((t * 2.5) % 50);
+      g.save(); g.beginPath(); g.rect(22, 15, 50, 40); g.clip();
+      ellip(cx1, 25, 8, 3.5, '#ffffff'); ellip(cx1 + 5, 24, 5, 3, '#ffffff');
+      ellip(32, 54, 12, 8, '#72b56e'); ellip(54, 55, 15, 9, '#5fa360');
+      g.restore();
+      rect(46, 15, 2, 40, '#9c663d'); rect(22, 34, 50, 2, '#9c663d');
+      rect(16, 58, 62, 4, '#9c663d'); rect(17, 58, 60, 1, '#deb07e');
+
+      // Soft warm sunlit patch falling diagonally onto floor
+      g.fillStyle = 'rgba(255,244,200,0.24)';
+      g.beginPath(); g.moveTo(22, 62); g.lineTo(72, 62); g.lineTo(114, 126); g.lineTo(48, 126); g.closePath(); g.fill();
+
+      // Cute terracotta potted plant on right
+      rect(192, 82, 16, 11, '#cf7051'); rect(190, 80, 20, 3, '#e38768'); rect(192, 83, 16, 1, '#a85138');
+      const sw = Math.round(Math.sin(t * 1.5) * 0.8);
+      ellip(200 + sw, 72, 4, 7, '#4f9959'); ellip(194 + sw, 75, 5, 3.5, '#68b36b'); ellip(206 + sw, 74, 5, 3.5, '#5da662');
+      ellip(197 + sw, 68, 3.5, 5, '#7cc777'); ellip(204 + sw, 69, 3.5, 5, '#68b36b');
+
+      // Cozy cream-and-terracotta woven center rug
+      ellip(PET_X, PET_BASE_Y + 2, 56, 15, '#ba7154');
+      ellip(PET_X, PET_BASE_Y + 2, 53, 13.5, '#f2dfc2');
+      ellip(PET_X, PET_BASE_Y + 2, 44, 10.5, '#e09a75');
+      ellip(PET_X, PET_BASE_Y + 2, 37, 8.5, '#faf0dc');
+    } else if (cfg.room === 1) {
+      // 1: 星夜地毯 (Cozy Midnight Lamp Room)
+      rect(0, 0, PW, 78, '#232747');
+      for (let x = 0; x < PW; x += 10) rect(x, 0, 1, 78, 'rgba(14,16,34,0.32)');
+      rect(0, 64, PW, 14, '#322d52'); rect(0, 63, PW, 2, '#4c4575'); rect(0, 77, PW, 3, '#18142b');
+      rect(0, 80, PW, 55, '#3d2c38');
+      for (let y = 80; y < PH; y += 9) rect(0, y, PW, 1, 'rgba(24,14,22,0.45)');
+      // Starry night window
+      rect(18, 12, 58, 47, '#34294a'); rect(22, 16, 50, 39, '#101633');
+      ellip(35, 26, 4.5, 4.5, '#fff3bf'); ellip(37, 25, 3.8, 3.8, '#101633');
+      const stars = [[50,22],[63,26],[56,34],[30,42],[66,40],[45,46]];
+      for (let i = 0; i < stars.length; i++) px(stars[i][0], stars[i][1], Math.sin(t * 2.2 + i) > -0.2 ? '#fffbe0' : '#7b94cc');
+      rect(46, 16, 2, 39, '#44365e'); rect(22, 35, 50, 2, '#44365e');
+      // Warm standing lamp on right
+      rect(194, 42, 2, 52, '#7d634f'); rect(188, 92, 14, 3, '#634d3d');
+      g.fillStyle = '#f5c273';
+      g.beginPath(); g.moveTo(188, 28); g.lineTo(202, 28); g.lineTo(207, 42); g.lineTo(183, 42); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(255,212,128,0.14)';
+      g.beginPath(); g.moveTo(183, 42); g.lineTo(207, 42); g.lineTo(238, 128); g.lineTo(140, 128); g.closePath(); g.fill();
+      // Plush plum-and-gold rug
+      ellip(PET_X, PET_BASE_Y + 2, 56, 15, '#662c40');
+      ellip(PET_X, PET_BASE_Y + 2, 52, 13.5, '#964259');
+      ellip(PET_X, PET_BASE_Y + 2, 43, 10.5, '#e0ae65');
+      ellip(PET_X, PET_BASE_Y + 2, 38, 8.5, '#7d374c');
+    } else {
+      // 2: 春日草坪 (Sunny Pastel Pixel Meadow)
+      rect(0, 0, PW, 78, '#95d9fa'); rect(0, 46, PW, 32, '#c2ecfc');
+      const c1 = ((t * 3.2) % (PW + 48)) - 24;
+      ellip(c1, 22, 16, 6, '#ffffff'); ellip(c1 + 9, 19, 10, 5, '#ffffff');
+      ellip(54, 84, 82, 22, '#82cc78'); ellip(186, 86, 90, 24, '#73bf6e');
+      rect(0, 78, PW, 57, '#6bbd64'); rect(0, 96, PW, 39, '#5eb058');
+      ellip(PET_X, PET_BASE_Y + 2, 58, 16, '#80cf74'); ellip(PET_X, PET_BASE_Y + 2, 42, 11, '#94de85');
+      const flowers = [[28,92],[52,114],[76,88],[172,90],[204,110],[218,92],[38,124],[188,123]];
+      for (let i = 0; i < flowers.length; i++) {
+        const fx = flowers[i][0], fy = flowers[i][1];
+        px(fx, fy + 2, '#438a40'); px(fx, fy + 1, '#438a40');
+        px(fx - 1, fy, '#fff'); px(fx + 1, fy, '#fff'); px(fx, fy - 1, '#fff'); px(fx, fy + 1, '#fff');
+        px(fx, fy, i % 2 === 0 ? '#ffe066' : '#ffa6bd');
+      }
+    }
+  }
+
   function drawPet() {
     const breathe = Math.sin(t * 2.4) > 0.35 ? -1 : 0;
-    const happyBounce = happyTimer > 0 ? Math.round(Math.sin(t * 18) * 1) : 0;
+    const happyBounce = happyTimer > 0 ? Math.round(Math.sin(t * 16) * 0.8) : 0;
     const bx = PET_X, by = PET_BASE_Y;
-    const isLion = cfg.pet === 1;
-    const isCalico = cfg.pet === 2;
+    const isLion = cfg.pet === 1, isCalico = cfg.pet === 2;
 
-    // Color palettes (warm outline, primary fur, highlight, shadow, belly)
-    const pal = isLion ? {
-      out: '#4a2815', fur: '#ebb152', hi: '#fad07a', sh: '#c9822e', belly: '#fce5b3',
-      mane: '#9c4c22', maneHi: '#bd6530', maneDark: '#6b2f14', nose: '#522a18', earIn: '#d98a57'
+    const map = isLion ? {
+      o: '#522e1a', b: '#f2ba5c', h: '#ffda85', s: '#d18e34', w: '#fff0c9', d: '#e8d09e',
+      p: '#e88d67', m: '#b05928', M: '#cf7438', n: '#7d3818'
     } : isCalico ? {
-      out: '#3b2b28', fur: '#f7f2e8', hi: '#ffffff', sh: '#dfd3c3', belly: '#ffffff',
-      patch1: '#e88b41', patch2: '#4f464d', nose: '#f28ca0', earIn: '#f7b2be'
+      o: '#42302c', b: '#faf5ec', h: '#ffffff', s: '#e0d5c5', w: '#ffffff', d: '#e6dccf',
+      p: '#f79ab0', t: '#ed9145', k: '#574d54'
     } : {
-      out: '#472819', fur: '#f09443', hi: '#ffb86c', sh: '#c96824', belly: '#fff1db',
-      stripe: '#b85318', nose: '#f27c92', earIn: '#f7adc0'
+      o: '#4d2b1a', b: '#f59c4c', h: '#ffc278', s: '#cf6f29', w: '#fff5e4', d: '#ebd7bc',
+      p: '#f78fa5', t: '#c25b1d'
     };
 
-    // 1. Soft pixel ground shadow underneath pet
-    ellip(bx, by + 3, 25, 6, 'rgba(28,18,14,0.28)');
+    // 1. Soft ground shadow
+    ellip(bx, by + 2, 18, 4.5, 'rgba(38,24,18,0.22)');
 
-    // 2. Wagging Pixel Tail (curves smoothly behind right side of body!)
-    const wag = Math.sin(t * (snapped ? 5.2 : 2.3)) * 5.5;
-    for (let i = 0; i < 11; i++) {
-      const f = i / 10;
-      const tx = bx + 15 + f * 15 + Math.sin(f * 2.6 + wag * 0.25) * 4;
-      const ty = by - 4 - f * 16 + Math.cos(f * 1.8) * 3;
-      const rad = isLion ? 2 : 3;
-      ellip(tx, ty, rad + 1, rad + 1, pal.out);
-    }
-    for (let i = 0; i < 11; i++) {
-      const f = i / 10;
-      const tx = bx + 15 + f * 15 + Math.sin(f * 2.6 + wag * 0.25) * 4;
-      const ty = by - 4 - f * 16 + Math.cos(f * 1.8) * 3;
-      let tCol = pal.fur;
-      if (!isLion && !isCalico && (i === 3 || i === 6 || i === 9)) tCol = pal.stripe;
-      if (isCalico && i > 5) tCol = pal.patch2;
-      ellip(tx, ty, isLion ? 1.4 : 2.2, isLion ? 1.4 : 2.2, tCol);
-      if (isLion && i === 10) {
-        // Fluffy lion tail tuft!
-        ellipOutline(tx + 1, ty - 1, 4, 4, pal.mane, pal.out);
-        px(tx, ty - 2, pal.maneHi);
-      }
-    }
-
-    // 3. Sitting Stationary Body (plump pear silhouette with tucked haunches & white chest)
-    const bodyY = by - 14 + breathe;
-    // Tucked hind haunches
-    ellipOutline(bx - 12, by - 7, 10, 9, pal.sh, pal.out);
-    ellipOutline(bx + 12, by - 7, 10, 9, pal.sh, pal.out);
-    // Main seated torso
-    ellipOutline(bx, bodyY, 18, 16, pal.fur, pal.out);
-    // Calico back spots
-    if (isCalico) {
-      ellip(bx - 11, bodyY - 2, 6, 7, pal.patch1);
-      ellip(bx + 11, bodyY + 1, 6, 6, pal.patch2);
-    } else if (!isLion) {
-      // Tabby shoulder stripes
-      rect(bx - 15, bodyY - 4, 5, 2, pal.stripe);
-      rect(bx + 11, bodyY - 4, 5, 2, pal.stripe);
-      rect(bx - 16, bodyY + 1, 4, 2, pal.stripe);
-      rect(bx + 13, bodyY + 1, 4, 2, pal.stripe);
-    }
-    // Cozy light chest & tummy patch
-    ellip(bx, bodyY + 3, 10, 11, pal.belly);
-    // Back hind feet tips peeking on sides
-    ellipOutline(bx - 14, by + 1, 5, 3, pal.belly, pal.out);
-    ellipOutline(bx + 14, by + 1, 5, 3, pal.belly, pal.out);
-
-    // 4. Articulated Head (tracks mouse yarn ball smoothly!)
-    const hx = bx + Math.round(headOff.x);
-    const hy = by - 36 + breathe + happyBounce + Math.round(headOff.y);
-
-    if (isLion) {
-      // Fluffy Scalloped Pixel Lion Mane behind & around face!
-      const manePetals = 12;
-      for (let i = 0; i < manePetals; i++) {
-        const ang = (i / manePetals) * Math.PI * 2 + Math.sin(t * 1.5) * 0.03;
-        const mx = hx + Math.cos(ang) * 20;
-        const my = hy + Math.sin(ang) * 18;
-        ellip(mx, my, 8, 8, pal.out);
-      }
-      for (let i = 0; i < manePetals; i++) {
-        const ang = (i / manePetals) * Math.PI * 2 + Math.sin(t * 1.5) * 0.03;
-        const mx = hx + Math.cos(ang) * 20;
-        const my = hy + Math.sin(ang) * 18;
-        ellip(mx, my, 7, 7, i < 6 ? pal.maneDark : pal.mane);
-      }
-      ellip(hx, hy, 21, 19, pal.mane);
-      // Warm sunlit mane highlight tufts at top-left
-      ellip(hx - 11, hy - 14, 5, 4, pal.maneHi);
-      ellip(hx + 2, hy - 17, 5, 4, pal.maneHi);
-      ellip(hx + 14, hy - 12, 4, 4, pal.maneHi);
-
-      // Cute round lion ears peeking from top of mane
-      const tw = earTwitch > 0 ? -1 : 0;
-      ellipOutline(hx - 13, hy - 16 + tw, 5, 5, pal.fur, pal.out);
-      ellip(hx - 13, hy - 16 + tw, 3, 3, pal.earIn);
-      ellipOutline(hx + 13, hy - 16, 5, 5, pal.fur, pal.out);
-      ellip(hx + 13, hy - 16, 3, 3, pal.earIn);
-    } else {
-      // Pointed Kitten Ears (perk slightly toward mouse + occasional cute ear twitch!)
-      const tw = earTwitch > 0 ? 1 : 0;
-      function drawCatEar(sx, dir, patchCol) {
-        for (let r = 0; r < 9; r++) {
-          const w = Math.max(1, Math.round(r * 0.72));
-          const cx = sx + dir * Math.round((8 - r) * 0.22);
-          const cy = hy - 21 + r + (dir < 0 ? tw : 0);
-          rect(cx - w - 1, cy, w * 2 + 2, 1, pal.out);
-          rect(cx - w, cy, w * 2, 1, patchCol || pal.fur);
-          if (r > 3 && w > 2) rect(cx - w + 2, cy, w * 2 - 4, 1, pal.earIn);
+    // 2. Smooth wagging pixel tail curving behind right side
+    const wag = Math.sin(t * (snapped ? 5.0 : 2.1)) * 4.5;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < 9; i++) {
+        const f = i / 8;
+        const tx = bx + 11 + f * 12 + Math.sin(f * 2.5 + wag * 0.25) * 3.2;
+        const ty = by - 3 - f * 12 + Math.cos(f * 1.7) * 2.5;
+        if (pass === 0) ellip(tx, ty, isLion ? 2 : 2.7, isLion ? 2 : 2.7, map.o);
+        else {
+          let tc = map.b;
+          if (!isLion && !isCalico && (i === 2 || i === 5 || i === 7)) tc = map.t;
+          if (isCalico && i > 4) tc = map.k;
+          ellip(tx, ty, isLion ? 1.1 : 1.7, isLion ? 1.1 : 1.7, tc);
+          if (isLion && i === 8) {
+            ellip(tx + 1, ty - 1, 3.6, 3.6, map.o);
+            ellip(tx + 1, ty - 1, 2.6, 2.6, map.m);
+            px(tx, ty - 2, map.M);
+          }
         }
       }
-      drawCatEar(hx - 10, -1, isCalico ? pal.patch1 : pal.fur);
-      drawCatEar(hx + 10, 1, isCalico ? pal.patch2 : pal.fur);
     }
 
-    // Round plush head base
-    ellipOutline(hx, hy, 18, 15, pal.fur, pal.out);
-    // Top warm fur sheen
-    ellip(hx - 3, hy - 8, 11, 5, pal.hi);
-    // Cute puffy white muzzle cheeks
-    ellip(hx - 4, hy + 6, 6, 4, pal.belly);
-    ellip(hx + 4, hy + 6, 6, 4, pal.belly);
+    // 3. Hand-pixelled Stationary Sitting Body!
+    const bodyTop = by - 19 + breathe;
+    blitSprite(isLion ? SPR_BODY_LION : SPR_BODY_CAT, bx, bodyTop, map);
 
-    // Forehead markings
-    if (!isLion && !isCalico) {
-      rect(hx - 1, hy - 13, 2, 5, pal.stripe);
-      rect(hx - 5, hy - 12, 2, 4, pal.stripe);
-      rect(hx + 3, hy - 12, 2, 4, pal.stripe);
-      // Cheek stripes
-      rect(hx - 16, hy + 2, 4, 1, pal.stripe);
-      rect(hx - 15, hy + 5, 4, 1, pal.stripe);
-      rect(hx + 12, hy + 2, 4, 1, pal.stripe);
-      rect(hx + 11, hy + 5, 4, 1, pal.stripe);
-    } else if (isCalico) {
-      ellip(hx - 11, hy - 8, 7, 5, pal.patch1);
-      ellip(hx + 11, hy - 7, 7, 5, pal.patch2);
+    // 4. Hand-pixelled Articulated Head (tracks yarn ball!)
+    const hx = bx + Math.round(headOff.x);
+    const hy = by - (isLion ? 39 : 36) + breathe + happyBounce + Math.round(headOff.y);
+    blitSprite(isLion ? SPR_HEAD_LION : (isCalico ? SPR_HEAD_CALICO : SPR_HEAD_CAT), hx, hy, map);
+
+    // Cute ear-twitch micro-highlight
+    if (!isLion && earTwitch > 0) {
+      px(hx - 11, hy, map.h); px(hx - 10, hy, map.o);
     }
 
-    // Expressive Tracking Pixel Eyes (follow yarn ball + happy ^ ^ when petted/snapped!)
-    const exL = hx - 7, exR = hx + 7, ey = hy;
+    // 5. Super Cute Kawaii Expressive Tracking Eyes & Face!
+    const faceY = hy + (isLion ? 14 : 11);
+    const exL = hx - 6, exR = hx + 5;
     const isBlinking = blinkDur > 0;
     const isHappy = happyTimer > 0;
+
     if (isHappy) {
-      // Cozy happy squinting ^ ^ arcs
+      // Adorable curved smiling eyes (^ ^) + rosy pixel cheeks
       for (const ex of [exL, exR]) {
-        px(ex - 2, ey + 1, pal.out); px(ex - 1, ey, pal.out);
-        px(ex, ey - 1, pal.out); px(ex + 1, ey, pal.out); px(ex + 2, ey + 1, pal.out);
+        px(ex - 1, faceY + 1, map.o); px(ex, faceY, map.o);
+        px(ex + 1, faceY, map.o); px(ex + 2, faceY + 1, map.o);
       }
-      // Rosy pixel blush cheeks!
-      rect(hx - 13, hy + 4, 3, 2, '#ff9eb5');
-      rect(hx + 10, hy + 4, 3, 2, '#ff9eb5');
+      rect(hx - 11, faceY + 3, 3, 2, '#ffa1b8');
+      rect(hx + 8, faceY + 3, 3, 2, '#ffa1b8');
     } else if (isBlinking) {
-      rect(exL - 2, ey + 1, 5, 1, pal.out);
-      rect(exR - 2, ey + 1, 5, 1, pal.out);
+      rect(exL - 1, faceY + 1, 4, 1, map.o);
+      rect(exR - 1, faceY + 1, 4, 1, map.o);
     } else {
+      // Big glossy dark kawaii oval eyes with tracking pupil shift + bright curved white catchlights!
       const ox = Math.round(eyeOff.x);
       const oy = Math.round(eyeOff.y);
       for (const ex of [exL, exR]) {
-        // White sclera rim + big bright dark-espresso tracking pupil + glossy white catchlight!
-        rect(ex - 2, ey - 2, 5, 5, '#ffffff');
-        rect(ex - 1 + ox, ey - 1 + oy, 3, 4, '#241818');
-        // Crisp 1px bright specular highlight
-        px(ex - 1 + ox, ey - 1 + oy, '#ffffff');
-        px(ex + 1 + ox, ey + 2 + oy, '#755748');
-        // Upper eyelid line
-        rect(ex - 2, ey - 3, 5, 1, pal.out);
+        // Soft eye socket / glossy 4x4 dark rounded eye
+        rect(ex, faceY - 1, 3, 4, '#291a19');
+        rect(ex - 1, faceY, 5, 2, '#291a19');
+        // Subtle warm iris sheen at bottom
+        px(ex + 1, faceY + 2, '#69473a');
+        // Tracking crisp white specular highlight (shifts smoothly toward yarn ball!)
+        const gx = Math.max(ex - 1, Math.min(ex + 2, ex + ox));
+        const gy = Math.max(faceY - 1, Math.min(faceY + 1, faceY + oy));
+        px(gx, gy, '#ffffff');
+        px(gx + 1, gy, 'rgba(255,255,255,0.65)');
       }
-      if (snapped) {
-        rect(hx - 13, hy + 4, 3, 1, 'rgba(255,148,176,0.75)');
-        rect(hx + 10, hy + 4, 3, 1, 'rgba(255,148,176,0.75)');
-      }
+      // Subtle rosy blush cheeks!
+      rect(hx - 10, faceY + 3, 2, 1, snapped ? '#ff9cb5' : 'rgba(255,156,181,0.65)');
+      rect(hx + 8, faceY + 3, 2, 1, snapped ? '#ff9cb5' : 'rgba(255,156,181,0.65)');
     }
 
-    // Tiny cute nose & ":3" smile
-    rect(hx - 1, hy + 4, 3, 2, pal.nose);
-    px(hx, hy + 6, pal.out);
-    px(hx - 2, hy + 7, pal.out); px(hx - 1, hy + 7, pal.out);
-    px(hx + 1, hy + 7, pal.out); px(hx + 2, hy + 7, pal.out);
-    if (snapped || happyTimer > 0) px(hx, hy + 8, '#f07890'); // tiny open happy mouth!
+    // Tiny adorable pink nose & delicate cat 'ω' mouth
+    rect(hx - 1, faceY + 3, 2, 1, map.p);
+    px(hx - 2, faceY + 4, map.o); px(hx - 1, faceY + 5, map.o);
+    px(hx, faceY + 4, map.o);
+    px(hx + 1, faceY + 5, map.o); px(hx + 2, faceY + 4, map.o);
+    if (snapped || isHappy) px(hx, faceY + 5, '#f27c96');
 
-    // Delicate pixel whiskers
-    pixelLine(hx - 14, hy + 4, hx - 21, hy + 3, pal.out);
-    pixelLine(hx - 14, hy + 7, hx - 21, hy + 8, pal.out);
-    pixelLine(hx + 14, hy + 4, hx + 21, hy + 3, pal.out);
-    pixelLine(hx + 14, hy + 7, hx + 21, hy + 8, pal.out);
+    // Fine 1px pixel whiskers
+    rect(hx - 15, faceY + 2, 3, 1, map.o); rect(hx - 14, faceY + 4, 3, 1, map.o);
+    rect(hx + 12, faceY + 2, 3, 1, map.o); rect(hx + 11, faceY + 4, 3, 1, map.o);
 
-    // 5. Front Paws:
-    //    - When yarn is far (snapBlend = 0): cute tucked front paws resting calmly on the rug.
-    //    - When yarn comes close (snapBlend -> 1): paws lift up & cuddle/hug the yarn ball automatically!
-    const restLX = bx - 7, restLY = by + 1;
-    const restRX = bx + 7, restRY = by + 1;
+    // 6. Paws & Magnetic Yarn Ball Interaction!
+    const restLX = bx - 5, restLY = by - 2;
+    const restRX = bx + 5, restRY = by - 2;
+    const kneadL = Math.sin(t * 7.2) * 1.1 * snapBlend;
+    const kneadR = Math.sin(t * 7.2 + Math.PI) * 1.1 * snapBlend;
 
-    // Playful alternating kneading offset when hugging the yarn!
-    const kneadL = Math.sin(t * 7.5) * 1.4 * snapBlend;
-    const kneadR = Math.sin(t * 7.5 + Math.PI) * 1.4 * snapBlend;
-
+    // When snapped, paws wrap cleanly around the lower-left and lower-right edges of the yarn ball!
     const hugLX = yarn.x - 6, hugLY = yarn.y + 3 + kneadL;
     const hugRX = yarn.x + 6, hugRY = yarn.y + 3 + kneadR;
-
     const pLX = restLX + (hugLX - restLX) * snapBlend;
     const pLY = restLY + (hugLY - restLY) * snapBlend;
     const pRX = restRX + (hugRX - restRX) * snapBlend;
     const pRY = restRY + (hugRY - restRY) * snapBlend;
 
-    // Draw yarn ball BEHIND the lifted paws when snapped (so paws genuinely wrap & hug it!)
-    // OR draw resting paws first if not snapped.
-    if (snapBlend < 0.45) {
-      drawPaw(bx - 9, bodyY + 2, pLX, pLY, pal);
-      drawPaw(bx + 9, bodyY + 2, pRX, pRY, pal);
-      drawYarnBallAndString();
+    function drawMiniPaw(cx, cy, raised) {
+      const ix = Math.round(cx), iy = Math.round(cy);
+      // 7x5 cute rounded white mitten paw with warm outline & tiny pink toe-bean
+      rect(ix - 2, iy - 2, 5, 5, map.o);
+      rect(ix - 3, iy - 1, 7, 3, map.o);
+      rect(ix - 2, iy - 1, 5, 3, map.w);
+      rect(ix - 1, iy - 1, 3, 1, '#ffffff');
+      if (raised) {
+        px(ix, iy, '#ffa3ba'); // cute pink paw pad peeking!
+      } else {
+        px(ix - 1, iy + 1, map.d); px(ix + 1, iy + 1, map.d);
+      }
+    }
+
+    if (snapBlend < 0.4) {
+      drawMiniPaw(pLX, pLY, false);
+      drawMiniPaw(pRX, pRY, false);
+      drawYarnBall();
     } else {
-      // Draw upper arms behind yarn, then yarn nestled against chest, then cute front paws hugging over yarn!
-      drawYarnBallAndString();
-      drawPaw(bx - 10, bodyY + 1, pLX, pLY, pal);
-      drawPaw(bx + 10, bodyY + 1, pRX, pRY, pal);
+      drawYarnBall();
+      drawMiniPaw(pLX, pLY, true);
+      drawMiniPaw(pRX, pRY, true);
     }
   }
 
-  function drawPaw(shX, shY, pawX, pawY, pal) {
-    // Connecting plump arm segment
-    const mx = (shX + pawX) * 0.5, my = (shY + pawY) * 0.5;
-    ellipOutline(mx, my, 4, 4, pal.fur, pal.out);
-    // Cute rounded white mitten paw with pink paw-pad hint when lifted
-    ellipOutline(pawX, pawY, 5, 4, pal.belly, pal.out);
-    px(pawX - 1, pawY + 2, pal.out);
-    px(pawX + 1, pawY + 2, pal.out);
-    if (snapBlend > 0.5) {
-      px(pawX, pawY, '#f7a6b8'); // tiny pink toe-bean peeking!
-    }
-  }
-
-  // --- Draw Mouse Pixel Yarn Ball + Trailing Physics Thread ---
-  function drawYarnBallAndString() {
+  function drawYarnBall() {
     const yc = YARN_COLORS[cfg.yarn] || YARN_COLORS[0];
+    const groundY = Math.max(yarn.y + 6, PET_BASE_Y + 2);
+    const shScale = Math.max(0.35, 1 - Math.max(0, groundY - (yarn.y + 5)) / 70);
+    ellip(yarn.x, Math.min(PH - 4, groundY), 6 * shScale, 2 * shScale, 'rgba(38,24,18,0.22)');
 
-    // Floor contact shadow under yarn ball (closer to floor -> darker shadow)
-    const groundY = Math.max(yarn.y + 7, PET_BASE_Y + 3);
-    const heightAbove = Math.max(0, groundY - (yarn.y + 6));
-    const shScale = Math.max(0.35, 1 - heightAbove / 90);
-    ellip(yarn.x, Math.min(PH - 6, groundY), 7 * shScale, 2.5 * shScale, 'rgba(28,18,14,0.24)');
-
-    // Trailing pixel yarn string (1px dark outline + 1px bright yarn thread)
+    // Trailing physics pixel yarn string
     for (let i = 0; i < rope.length - 1; i++) {
       pixelLine(rope[i].x, rope[i].y + 1, rope[i + 1].x, rope[i + 1].y + 1, yc.dark);
       pixelLine(rope[i].x, rope[i].y, rope[i + 1].x, rope[i + 1].y, yc.mid);
     }
 
-    // Crisp 13x13 Shaded Pixel Yarn Ball with rotating wrapped yarn ridges!
-    const yx = Math.round(yarn.x), yy = Math.round(yarn.y);
-    ellipOutline(yx, yy, 6, 6, yc.mid, '#381c22');
-    // Shading crescent on bottom-right & warm highlight on top-left
-    ellip(yx + 2, yy + 2, 4, 4, yc.dark);
-    ellip(yx - 1, yy - 1, 5, 5, yc.mid);
-    ellip(yx - 2, yy - 2, 2.5, 2.5, yc.hi);
-
-    // Rotating criss-cross yarn wrap texture lines (gives unmistakable yarn ball look!)
-    const phase = Math.floor(yarn.roll * 2.5) % 4;
-    const s1 = phase - 1.5;
-    pixelLine(yx - 4, yy - 2 + s1 * 0.5, yx + 4, yy + 2 + s1 * 0.5, yc.dark);
-    pixelLine(yx - 4, yy - 3 + s1 * 0.5, yx + 4, yy + 1 + s1 * 0.5, yc.line);
-    pixelLine(yx - 2 - s1 * 0.5, yy - 4, yx + 2 - s1 * 0.5, yy + 4, yc.dark);
-    pixelLine(yx - 3 - s1 * 0.5, yy - 4, yx + 1 - s1 * 0.5, yy + 4, yc.hi);
-    // Crisp top-left specular pixel
-    px(yx - 3, yy - 3, '#ffffff');
+    const ymap = { o: yc.out, h: yc.hi, m: yc.mid, d: yc.dark, l: yc.line };
+    blitSprite(SPR_YARN, yarn.x, yarn.y - 6, ymap);
+    // Subtle rolling specular pixel sparkle
+    const spX = Math.round(yarn.x - 2 + Math.cos(yarn.roll) * 1.2);
+    const spY = Math.round(yarn.y - 2 + Math.sin(yarn.roll) * 1.0);
+    px(spX, spY, '#ffffff');
   }
 
   function spawnHeart(x, y, kind) {
-    hearts.push({ x, y, vx: (Math.random() - 0.5) * 10, vy: -14 - Math.random() * 8, life: 1.35, kind });
+    hearts.push({ x, y, vx: (Math.random() - 0.5) * 8, vy: -11 - Math.random() * 6, life: 1.4, kind });
   }
-
   function drawHeart(x, y, alpha, kind) {
-    g.save();
-    g.globalAlpha = Math.max(0, Math.min(1, alpha));
+    g.save(); g.globalAlpha = Math.max(0, Math.min(1, alpha));
     const ix = Math.round(x), iy = Math.round(y);
     if (kind === 'heart') {
-      const c = '#ff6b8b', hi = '#ffc2d1';
-      rect(ix - 2, iy - 1, 2, 2, c); rect(ix + 1, iy - 1, 2, 2, c);
-      rect(ix - 2, iy, 5, 2, c); rect(ix - 1, iy + 2, 3, 1, c); px(ix, iy + 3, c);
-      px(ix - 1, iy - 1, hi);
+      rect(ix - 2, iy - 1, 2, 2, '#ff6e91'); rect(ix + 1, iy - 1, 2, 2, '#ff6e91');
+      rect(ix - 2, iy, 5, 2, '#ff6e91'); rect(ix - 1, iy + 2, 3, 1, '#ff6e91'); px(ix, iy + 3, '#ff6e91');
+      px(ix - 1, iy - 1, '#ffd1dc');
     } else {
-      // Cute 4-point yellow pixel sparkle
-      const c = '#fff29c';
-      px(ix, iy, '#ffffff');
-      px(ix - 1, iy, c); px(ix + 1, iy, c); px(ix, iy - 1, c); px(ix, iy + 1, c);
+      px(ix, iy, '#ffffff'); px(ix - 1, iy, '#fff29c'); px(ix + 1, iy, '#fff29c'); px(ix, iy - 1, '#fff29c'); px(ix, iy + 1, '#fff29c');
     }
     g.restore();
   }
@@ -553,112 +532,86 @@
     const clickEdge = ptr.down && !wasDown;
     wasDown = ptr.down;
 
-    // Map normalized pointer -> logical 320x180 pixel space (with calm idle roaming when mouse leaves)
     if (ptr.active) {
-      mousePx.x = Math.max(12, Math.min(PW - 12, ptr.x * PW));
-      mousePx.y = Math.max(14, Math.min(PH - 12, ptr.y * PH));
+      mousePx.x = Math.max(10, Math.min(PW - 10, ptr.x * PW));
+      mousePx.y = Math.max(10, Math.min(PH - 10, ptr.y * PH));
     } else {
-      // Gentle playful floor roll near the pet when idle
-      mousePx.x = PET_X + Math.sin(t * 0.65) * 62;
-      mousePx.y = PET_BASE_Y - 10 + Math.cos(t * 1.1) * 16;
+      mousePx.x = PET_X + Math.sin(t * 0.62) * 48;
+      mousePx.y = PET_BASE_Y - 8 + Math.cos(t * 1.05) * 12;
     }
 
-    // Magnetic Paw-Snap Hysteresis (snaps when cursor nears pet's chest/paws, releases smoothly when pulled far)
-    const pawAnchorX = PET_X + Math.max(-6, Math.min(6, (mousePx.x - PET_X) * 0.14));
-    const pawAnchorY = PET_BASE_Y - 12 + Math.max(-4, Math.min(4, (mousePx.y - (PET_BASE_Y - 12)) * 0.12));
-    const distToPet = Math.hypot(mousePx.x - PET_X, mousePx.y - (PET_BASE_Y - 18));
+    // Magnetic Paw-Snap Hysteresis (snaps when yarn ball moves close to sitting pet!)
+    const pawAnchorX = PET_X + Math.max(-5, Math.min(5, (mousePx.x - PET_X) * 0.14));
+    const pawAnchorY = PET_BASE_Y - 8 + Math.max(-3, Math.min(3, (mousePx.y - (PET_BASE_Y - 8)) * 0.12));
+    const distToPet = Math.hypot(mousePx.x - PET_X, mousePx.y - (PET_BASE_Y - 14));
 
-    if (!snapped && distToPet < 36) {
+    if (!snapped && distToPet < 29) {
       snapped = true;
-      spawnHeart(PET_X + (Math.random() - 0.5) * 20, PET_BASE_Y - 66, 'heart');
-      spawnHeart(PET_X + (Math.random() - 0.5) * 26, PET_BASE_Y - 62, 'spark');
-    } else if (snapped && distToPet > 52) {
+      spawnHeart(PET_X + (Math.random() - 0.5) * 16, PET_BASE_Y - 52, 'heart');
+    } else if (snapped && distToPet > 42) {
       snapped = false;
     }
 
-    if (clickEdge && distToPet < 64) {
-      happyTimer = 1.6;
-      spawnHeart(PET_X - 10, PET_BASE_Y - 66, 'heart');
-      spawnHeart(PET_X + 12, PET_BASE_Y - 64, 'heart');
+    if (clickEdge && distToPet < 52) {
+      happyTimer = 1.65;
+      spawnHeart(PET_X - 8, PET_BASE_Y - 52, 'heart');
+      spawnHeart(PET_X + 9, PET_BASE_Y - 48, 'spark');
     }
-    if (snapped && Math.random() < dt * 1.35 && hearts.length < 10) {
-      spawnHeart(PET_X + (Math.random() - 0.5) * 26, PET_BASE_Y - 66, Math.random() < 0.65 ? 'heart' : 'spark');
+    if (snapped && Math.random() < dt * 1.2 && hearts.length < 8) {
+      spawnHeart(PET_X + (Math.random() - 0.5) * 20, PET_BASE_Y - 52, Math.random() < 0.65 ? 'heart' : 'spark');
     }
     if (happyTimer > 0) happyTimer = Math.max(0, happyTimer - dt);
 
     snapBlend += ((snapped ? 1 : 0) - snapBlend) * Math.min(1, dt * 11);
 
-    // Yarn ball target: magnetically hugged between paws when snapped, follows cursor smoothly otherwise!
     const targetYarnX = snapped ? pawAnchorX : mousePx.x;
     const targetYarnY = snapped ? pawAnchorY : mousePx.y;
     const prevX = yarn.x, prevY = yarn.y;
     yarn.x += (targetYarnX - yarn.x) * Math.min(1, dt * (snapped ? 16 : 20));
     yarn.y += (targetYarnY - yarn.y) * Math.min(1, dt * (snapped ? 16 : 20));
-    yarn.roll += Math.hypot(yarn.x - prevX, yarn.y - prevY) * 0.22;
+    yarn.roll += Math.hypot(yarn.x - prevX, yarn.y - prevY) * 0.25;
 
-    // Verlet physics trailing yarn thread
     rope[0].x = yarn.x; rope[0].y = yarn.y + 3;
     for (let i = 1; i < rope.length; i++) {
-      rope[i].y = Math.min(PET_BASE_Y + 5, rope[i].y + 24 * dt);
-      const dx = rope[i].x - rope[i - 1].x;
-      const dy = rope[i].y - rope[i - 1].y;
-      const d = Math.hypot(dx, dy) || 0.001;
-      const seg = 3.2;
-      if (d > seg) {
-        rope[i].x = rope[i - 1].x + (dx / d) * seg;
-        rope[i].y = rope[i - 1].y + (dy / d) * seg;
-      }
+      rope[i].y = Math.min(PET_BASE_Y + 4, rope[i].y + 20 * dt);
+      const dx = rope[i].x - rope[i - 1].x, dy = rope[i].y - rope[i - 1].y;
+      const d = Math.hypot(dx, dy) || 0.001, seg = 2.6;
+      if (d > seg) { rope[i].x = rope[i - 1].x + (dx / d) * seg; rope[i].y = rope[i - 1].y + (dy / d) * seg; }
     }
 
-    // Head & Eye smooth tracking toward the yarn ball!
-    const lookDx = yarn.x - PET_X;
-    const lookDy = yarn.y - (PET_BASE_Y - 36);
+    // Smooth head & eye tracking toward the yarn ball!
+    const lookDx = yarn.x - PET_X, lookDy = yarn.y - (PET_BASE_Y - 26);
     const lookDist = Math.hypot(lookDx, lookDy) || 1;
-    const wantHeadX = Math.max(-3.5, Math.min(3.5, (lookDx / 75) * 3.5));
-    const wantHeadY = Math.max(-2.2, Math.min(2.6, (lookDy / 70) * 2.4));
-    headOff.x += (wantHeadX - headOff.x) * Math.min(1, dt * 8.5);
-    headOff.y += (wantHeadY - headOff.y) * Math.min(1, dt * 8.5);
+    headOff.x += (Math.max(-3, Math.min(3, (lookDx / 55) * 3)) - headOff.x) * Math.min(1, dt * 8.5);
+    headOff.y += (Math.max(-2, Math.min(2, (lookDy / 52) * 2)) - headOff.y) * Math.min(1, dt * 8.5);
+    eyeOff.x += (Math.max(-1, Math.min(1.2, (lookDx / Math.max(18, lookDist)) * 1.25)) - eyeOff.x) * Math.min(1, dt * 14);
+    eyeOff.y += (Math.max(-1, Math.min(1.0, (lookDy / Math.max(18, lookDist)) * 1.05)) - eyeOff.y) * Math.min(1, dt * 14);
 
-    const wantEyeX = Math.max(-1.2, Math.min(1.2, (lookDx / Math.max(24, lookDist)) * 1.35));
-    const wantEyeY = Math.max(-1.0, Math.min(1.1, (lookDy / Math.max(24, lookDist)) * 1.15));
-    eyeOff.x += (wantEyeX - eyeOff.x) * Math.min(1, dt * 14);
-    eyeOff.y += (wantEyeY - eyeOff.y) * Math.min(1, dt * 14);
-
-    // Periodic blinks & cute ear twitches
     blinkTimer -= dt;
-    if (blinkTimer <= 0) { blinkDur = 0.14; blinkTimer = 2.8 + Math.random() * 3.2; }
+    if (blinkTimer <= 0) { blinkDur = 0.14; blinkTimer = 2.8 + Math.random() * 3.0; }
     if (blinkDur > 0) blinkDur = Math.max(0, blinkDur - dt);
     if (earTwitch > 0) earTwitch = Math.max(0, earTwitch - dt);
     else if (Math.random() < dt * 0.25) earTwitch = 0.16;
 
-    // --- Render full 320x180 pixel scene ---
     drawRoom();
-
-    // Floating sunlit dust motes / fireflies
     for (const d of dust) {
-      d.x = (d.x + d.vx * dt) % PW;
-      d.y = (d.y + d.vy * dt + PH) % PH;
-      if (Math.sin(t * 2 + d.ph) > 0.1) {
-        px(d.x, d.y, cfg.room === 1 ? 'rgba(255,224,148,0.65)' : 'rgba(255,252,224,0.55)');
-      }
+      d.x = (d.x + d.vx * dt) % PW; d.y = (d.y + d.vy * dt + PH) % PH;
+      if (Math.sin(t * 2 + d.ph) > 0.2) px(d.x, d.y, cfg.room === 1 ? 'rgba(255,224,148,0.6)' : 'rgba(255,252,224,0.55)');
     }
-
     drawPet();
-
-    // Floating pixel hearts & sparkles
     for (let i = hearts.length - 1; i >= 0; i--) {
-      const h = hearts[i];
-      h.x += h.vx * dt; h.y += h.vy * dt; h.life -= dt;
+      const h = hearts[i]; h.x += h.vx * dt; h.y += h.vy * dt; h.life -= dt;
       if (h.life <= 0) { hearts.splice(i, 1); continue; }
       drawHeart(h.x, h.y, Math.min(1, h.life * 1.4), h.kind);
     }
 
-    // Crisp integer-feel cover blit to full display canvas (zero pixel blur!)
+    // Crisp full-Retina nearest-neighbor blit (razor sharp 224+ PPI!)
     dctx.imageSmoothingEnabled = false;
-    const scale = Math.max(W / PW, H / PH);
+    const cw = disp.width, ch = disp.height;
+    const scale = Math.max(cw / PW, ch / PH);
     const dw = Math.ceil(PW * scale), dh = Math.ceil(PH * scale);
-    dctx.clearRect(0, 0, W, H);
-    dctx.drawImage(off, Math.floor((W - dw) * 0.5), Math.floor((H - dh) * 0.5), dw, dh);
+    dctx.clearRect(0, 0, cw, ch);
+    dctx.drawImage(off, Math.floor((cw - dw) * 0.5), Math.floor((ch - dh) * 0.5), dw, dh);
   }
 
   function reportSchema() {
@@ -677,13 +630,10 @@
     const d = e.data; if (!d || typeof d !== 'object') return;
     if (d.type === 'luminous:params' && d.values) {
       for (const k in d.values) if (k in cfg) cfg[k] = Number(d.values[k]);
+    } else if (d.type === 'luminous:config') {
+      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
     } else if (d.type === 'luminous:pointer') {
       ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
-    } else if (d.type === 'luminous:audio') {
-      audioLevel += (((d.bass || 0) * 0.7) - audioLevel) * 0.25;
-      if (audioLevel > 0.62 && Math.random() < 0.08 && hearts.length < 8) {
-        spawnHeart(PET_X + (Math.random() - 0.5) * 20, PET_BASE_Y - 56, 'spark');
-      }
     } else if (d.type === 'luminous:pause') {
       paused = !!d.paused; lastTs = 0;
     }
