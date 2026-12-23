@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -164,16 +165,19 @@ namespace Luminous
             var web = browser;
             if (!ready || paused || disposed || web == null || web.CoreWebView2 == null) return;
             var ci = CultureInfo.InvariantCulture;
-            string js = string.Format(ci, "luminousPointer({0:0.####},{1:0.####},{2},{3})",
-                nx, ny, active ? 1 : 0, down ? 1 : 0);
-            try { var _ = web.CoreWebView2.ExecuteScriptAsync(js); } catch (Exception) { }
+            var json = new StringBuilder(96);
+            json.Append("{\"type\":\"luminous:pointer\",\"x\":").Append(nx.ToString("0.####", ci));
+            json.Append(",\"y\":").Append(ny.ToString("0.####", ci));
+            json.Append(",\"active\":").Append(active ? "true" : "false");
+            json.Append(",\"down\":").Append(down ? "true" : "false").Append('}');
+            try { web.CoreWebView2.PostWebMessageAsJson(json.ToString()); } catch (Exception) { }
         }
 
         public void SendAudio(AudioTelemetry frame)
         {
             var web = browser;
             if (!ready || paused || disposed || web == null || web.CoreWebView2 == null || frame == null) return;
-            try { var _ = web.CoreWebView2.ExecuteScriptAsync(frame.ToJsCall()); } catch (Exception) { }
+            try { web.CoreWebView2.PostWebMessageAsJson(frame.ToWebMessageJson()); } catch (Exception) { }
         }
 
         public void SendMedia(MediaTelemetry info)

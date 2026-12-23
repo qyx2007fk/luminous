@@ -24,23 +24,23 @@ namespace Luminous
 
         public static readonly AudioTelemetry Silent = new AudioTelemetry();
 
-        public string ToJsCall()
+        public string ToWebMessageJson()
         {
             var ci = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder(320);
-            sb.Append("luminousAudio(");
-            sb.Append(Level.ToString("0.000", ci)).Append(',');
-            sb.Append(Bass.ToString("0.000", ci)).Append(',');
-            sb.Append(Mid.ToString("0.000", ci)).Append(',');
-            sb.Append(High.ToString("0.000", ci)).Append(',');
-            sb.Append(Beat.ToString("0.000", ci)).Append(',');
-            sb.Append(Active ? "true" : "false").Append(",[");
+            var sb = new StringBuilder(340);
+            sb.Append("{\"type\":\"luminous:audio\",\"level\":");
+            sb.Append(Level.ToString("0.000", ci)).Append(",\"bass\":");
+            sb.Append(Bass.ToString("0.000", ci)).Append(",\"mid\":");
+            sb.Append(Mid.ToString("0.000", ci)).Append(",\"high\":");
+            sb.Append(High.ToString("0.000", ci)).Append(",\"beat\":");
+            sb.Append(Beat.ToString("0.000", ci)).Append(",\"active\":");
+            sb.Append(Active ? "true" : "false").Append(",\"bands\":[");
             for (int i = 0; i < Bands.Length; i++)
             {
                 if (i > 0) sb.Append(',');
                 sb.Append(Bands[i].ToString("0.000", ci));
             }
-            sb.Append("])");
+            sb.Append("]}");
             return sb.ToString();
         }
     }

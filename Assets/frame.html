@@ -290,7 +290,11 @@ function luminousProps(input) {
 }
 
 function luminousAudio(level, bass, mid, high, beat, active, bands) {
-  if (active && Array.isArray(bands) && bands.length >= 8) {
+  // Scenes with their own music treatment never show the shared capsule.
+  // Avoid repainting its backdrop while it is invisible: it is especially
+  // expensive on Windows, where each style write can refresh a blur layer.
+  if (active && !currentPaused && musicEl.classList.contains('show')
+      && Array.isArray(bands) && bands.length >= 8) {
     lastAudioTime = performance.now();
     const step = Math.floor(bands.length / eqBars.length);
     for (let i = 0; i < eqBars.length; i++) {
@@ -332,4 +336,22 @@ function luminousPause(paused) {
   if (!frame.contentWindow) return;
   try { frame.contentWindow.postMessage({ type: 'luminous:pause', paused: currentPaused }, '*'); } catch (_) {}
 }
+
+// High-frequency telemetry arrives as WebView2 messages instead of a fresh
+// ExecuteScript eval every frame. This avoids parsing and compiling a script
+// dozens of times per second while the audio-reactive scene is running.
+function onNativeMessage(e) {
+  const d = e && e.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'luminous:audio') {
+    luminousAudio(d.level, d.bass, d.mid, d.high, d.beat, d.active, d.bands);
+  } else if (d.type === 'luminous:pointer') {
+    luminousPointer(d.x, d.y, d.active, d.down);
+  }
+}
+try {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', onNativeMessage);
+  }
+} catch (_) {}
 </script>
