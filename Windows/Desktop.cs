@@ -178,6 +178,19 @@ namespace Luminous
             IntPtr view = FindWindowEx(shell, IntPtr.Zero, "SHELLDLL_DefView", null);
             IntPtr worker = FindWindowEx(shell, IntPtr.Zero, "WorkerW", null);
             bool raised = (GetStyle(shell, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0;
+            if (view != IntPtr.Zero && raised && worker == IntPtr.Zero)
+            {
+                // A raised Progman can outlive its background WorkerW (for
+                // example after Explorer restarts). Without it the icons view
+                // paints over the wallpaper layer even though the layer window
+                // exists and renders. Ask Explorer to recreate the backing
+                // WorkerW before mounting into Progman.
+                IntPtr ignored;
+                SendMessageTimeout(shell, 0x052C, new IntPtr(0x0D), IntPtr.Zero, 2, 1000, out ignored);
+                SendMessageTimeout(shell, 0x052C, new IntPtr(0x0D), new IntPtr(1), 2, 1000, out ignored);
+                worker = FindWindowEx(shell, IntPtr.Zero, "WorkerW", null);
+                Diag.Log("desktop", "Ensure raised WorkerW=0x" + worker.ToInt64().ToString("X"));
+            }
             // An already-raised Progman (Win11 24H2+) is the live wallpaper
             // host. Reuse it as-is; the undocumented discovery/creation
             // messages are only for layouts that are not ready yet.

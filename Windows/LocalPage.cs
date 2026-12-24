@@ -233,7 +233,10 @@ namespace Luminous
 
         async void Start()
         {
-            if (disposed || !IsLoaded || browser != null) return;
+            // The preview page starts hidden/covered or minimized. WebView2's
+            // D3DImage host cannot initialize on a minimized owner window, so
+            // defer creation until Pause(false) explicitly resumes this page.
+            if (disposed || paused || !IsLoaded || browser != null) return;
             try
             {
                 string sceneFolder, entryRel, singleFileOnly;

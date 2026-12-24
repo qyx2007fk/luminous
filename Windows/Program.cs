@@ -65,7 +65,11 @@ namespace Luminous
         void Run(Action action)
         {
             try { action(); }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Luminous", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            catch (Exception ex)
+            {
+                Diag.Log("ui", "Action failed: " + ex);
+                MessageBox.Show(ex.Message, "Luminous", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         void On(string name, Action action)
@@ -696,7 +700,8 @@ namespace Luminous
                     cleanup.Tick += (o, e) => {
                         cleanup.Stop();
                         retiring.Remove(oldDesktop);
-                        oldDesktop.Dispose();
+                        try { oldDesktop.Dispose(); }
+                        catch (Exception ex) { Diag.Log("desktop", "Retire cleanup failed: " + ex); throw; }
                     };
                     cleanup.Start();
                 }
@@ -899,6 +904,8 @@ namespace Luminous
                     }) { IsBackground = true, Name = "LuminousActivation" };
                     listener.Start();
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+                    app.DispatcherUnhandledException += (o, e) =>
+                        Diag.Log("app", "DispatcherUnhandledException: " + e.Exception);
                     app.Run(editor);
                     try { signal.Dispose(); } catch (Exception) { }
                 }
