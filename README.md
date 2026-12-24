@@ -33,3 +33,4 @@ Luminous 在本机使用系统桌面图层播放壁纸。全部素材随应用�
 
 - macOS：`bash Mac/build.sh`（AppKit / AVFoundation / CoreAudio / Accelerate / WebKit）。
 - Windows：双击 `Install-Luminous.bat` 或运行 `.\Windows\Install.ps1` / `.\Windows\build.ps1`（WPF / WebView2 / WASAPI Loopback / Win11 26H2 原生分层桌面）。
+- 壁纸性能约束与验收方法：[docs/WALLPAPER_PERFORMANCE.md](docs/WALLPAPER_PERFORMANCE.md)
