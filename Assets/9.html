@@ -16,7 +16,7 @@
   // room: 0=暖阳木屋, 1=星夜地毯, 2=春日草坪
   // yarn: 0=草莓红, 1=晴空蓝, 2=奶油黄, 3=薄荷绿
   let W = 1280, H = 720, dpr = 2, quality = 1.5;
-  let t = 0, lastTs = 0, paused = false;
+  let t = 0, lastTs = 0, paused = false, maxFps = 60;
   let ptr = { x: 0.68, y: 0.62, active: false, down: false }, wasDown = false;
 
   const PET_X = 120, PET_BASE_Y = 109;
@@ -525,6 +525,7 @@
   function frame(ts) {
     requestAnimationFrame(frame);
     if (paused) return;
+    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
     const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
     lastTs = ts;
     t += dt;
@@ -631,6 +632,7 @@
     if (d.type === 'luminous:params' && d.values) {
       for (const k in d.values) if (k in cfg) cfg[k] = Number(d.values[k]);
     } else if (d.type === 'luminous:config') {
+      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
       if (typeof d.quality === 'number') { quality = d.quality; resize(); }
     } else if (d.type === 'luminous:pointer') {
       ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;

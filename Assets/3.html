@@ -184,11 +184,13 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 
     // 3. Drifting Golden Morning Lake Mist skimming lazily over horizon (y ≈ 0.44..0.68)
     float mistBand = exp(-pow((imgUv.y - 0.545) / 0.105, 2.0));
-    float m1 = fbm(vec2(imgUv.x * 3.8 - T * 0.032, imgUv.y * 7.5 + T * 0.008));
-    float m2 = fbm(vec2(imgUv.x * 6.2 + T * 0.022 + 4.1, imgUv.y * 10.0 - T * 0.006));
-    float mist = smoothstep(0.36, 0.84, m1 * 0.62 + m2 * 0.38) * mistBand;
-    float mistLit = smoothstep(0.95, 0.12, imgUv.x);
-    col = mix(col, col + mix(vec3(0.76, 0.84, 0.86), uRayCol, 0.48 + 0.40 * mistLit) * 0.22, mist * (0.65 + 0.35 * uRays));
+    if (mistBand > 0.004) {
+      float m1 = fbm(vec2(imgUv.x * 3.8 - T * 0.032, imgUv.y * 7.5 + T * 0.008));
+      float m2 = fbm(vec2(imgUv.x * 6.2 + T * 0.022 + 4.1, imgUv.y * 10.0 - T * 0.006));
+      float mist = smoothstep(0.36, 0.84, m1 * 0.62 + m2 * 0.38) * mistBand;
+      float mistLit = smoothstep(0.95, 0.12, imgUv.x);
+      col = mix(col, col + mix(vec3(0.76, 0.84, 0.86), uRayCol, 0.48 + 0.40 * mistLit) * 0.22, mist * (0.65 + 0.35 * uRays));
+    }
 
     // 4. Add golden water sparkles (波光粼粼)
     col += mix(uRayCol, vec3(1.0), 0.55) * glint * 0.92;

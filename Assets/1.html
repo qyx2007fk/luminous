@@ -686,7 +686,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       const rad = Math.min(W, H) * (0.18 + 0.06 * Math.sin(t * 0.5 + i));
       const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
       cg.addColorStop(0, mood.caustics); cg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = cg; ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
     }
     ctx.globalCompositeOperation = 'source-over';
 

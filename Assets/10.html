@@ -9,7 +9,7 @@
   }
   const prog = gl.createProgram();
   gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 aPos;\nvarying vec2 vUv;\nvoid main() {\n  vUv = aPos * 0.5 + 0.5;\n  gl_Position = vec4(aPos, 0.0, 1.0);\n}'));
-  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, 'precision highp float;\nvarying vec2 vUv;\nuniform sampler2D uTex;\nuniform float uTime;\nuniform vec2 uRes;\nuniform vec2 uImgSize;\nuniform vec2 uMouse;\nuniform float uHit;      // decaying impact energy 0..1\nuniform float uSquash;   // damped spring oscillation -1..1\nuniform float uAudio;\nuniform float uSmoke;\n\nfloat hash21(vec2 p) {\n  p = fract(p * vec2(127.1, 311.7));\n  p += dot(p, p + 34.5);\n  return fract(p.x * p.y);\n}\n\nfloat vnoise2(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  f = f * f * (3.0 - 2.0 * f);\n  return mix(\n    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),\n    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),\n    f.y\n  );\n}\n\nfloat fbm(vec2 p) {\n  float v = 0.0, a = 0.5;\n  for (int i = 0; i < 4; i++) {\n    v += a * vnoise2(p);\n    p = p * 2.05 + vec2(4.2, -3.1);\n    a *= 0.5;\n  }\n  return v;\n}\n\nvoid main() {\n  // Cover-fit UV for 16:9 image on any monitor aspect ratio\n  float screenAsp = uRes.x / max(uRes.y, 1.0);\n  float imgAsp = uImgSize.x / max(uImgSize.y, 1.0);\n  vec2 uv = vUv;\n  if (screenAsp > imgAsp) {\n    float sc = imgAsp / screenAsp;\n    uv.y = (uv.y - 0.5) * sc + 0.5;\n  } else {\n    float sc = screenAsp / imgAsp;\n    uv.x = (uv.x - 0.5) * sc + 0.5;\n  }\n\n  // Subtle 2.5D breathing & parallax\n  vec2 par = (uMouse - 0.5) * 0.014;\n  uv = (uv - 0.5) * 0.97 + 0.5 + par;\n\n  // Localized elastic squash-and-stretch centered on the carved wooden fish\n  // In bottom-up GL UV: wooden fish body center is near (0.51, 0.54)\n  vec2 center = vec2(0.51, 0.54);\n  vec2 d = uv - center;\n  vec2 dAsp = vec2(d.x * 1.45, d.y);\n  float dist = length(dAsp);\n\n  // Soft Gaussian mask covering only the wooden fish body (table stays solid!)\n  float fishMask = exp(-dist * dist * 14.5) * smoothstep(0.24, 0.40, uv.y);\n\n  // Compress vertically & widen slightly on strike, rebounding elastically\n  vec2 deform = vec2(-d.x * uSquash * 0.055, d.y * uSquash * 0.115 + uSquash * 0.014) * fishMask;\n\n  // Acoustic shockwave ripple traveling outward on strike\n  float waveR = (1.0 - uHit) * 0.58;\n  float wave = exp(-pow((dist - waveR) * 26.0, 2.0)) * uHit * 0.008;\n  vec2 waveOff = normalize(d + vec2(0.0001)) * wave;\n\n  vec2 sampleUv = clamp(uv + deform + waveOff, vec2(0.002), vec2(0.998));\n  // WebGL texture upload without UNPACK_FLIP_Y flips Y -> handle uniformly via vUv\n  vec3 col = texture2D(uTex, vec2(sampleUv.x, 1.0 - sampleUv.y)).rgb;\n\n  // Warm breathing temple candlelight from upper-left\n  float candle = 0.96 + 0.04 * sin(uTime * 2.4) + 0.025 * sin(uTime * 5.7) + uAudio * 0.06;\n  float leftLight = smoothstep(0.95, 0.08, uv.x) * smoothstep(0.15, 0.88, uv.y);\n  col *= mix(0.94, 1.06 * candle, leftLight);\n\n  // Warm golden resonant glow radiating from the wooden fish on hit\n  float glow = exp(-dist * dist * 7.0) * (uHit * 0.42 + uAudio * 0.12);\n  col += vec3(1.0, 0.72, 0.28) * glow;\n\n  // Subtle golden halo edge on acoustic wave\n  col += vec3(1.0, 0.80, 0.42) * exp(-pow((dist - waveR) * 34.0, 2.0)) * uHit * 0.24;\n\n  // Delicate animated rising temple incense wisps on left side\n  if (uSmoke > 0.01) {\n    vec2 sp = vec2((uv.x - 0.22) * 3.8, (uv.y - 0.42) * 2.2);\n    float sway = sin(sp.y * 2.6 - uTime * 0.75) * 0.35;\n    float wisp1 = fbm(vec2(sp.x * 1.4 + sway, sp.y * 1.3 - uTime * 0.28));\n    float wisp2 = fbm(vec2(sp.x * 2.6 - sway * 1.2, sp.y * 2.1 - uTime * 0.42));\n    float plume = exp(-pow((sp.x + sway * 0.55) * 1.55, 2.0))\n                * smoothstep(0.0, 0.45, sp.y)\n                * smoothstep(1.35, 0.35, sp.y);\n    float smokeVal = smoothstep(0.36, 0.78, wisp1 * 0.65 + wisp2 * 0.45) * plume * uSmoke * 0.22;\n    col += vec3(0.88, 0.82, 0.72) * smokeVal;\n  }\n\n  // Gentle warm vignette\n  float vig = smoothstep(1.22, 0.35, length((vUv - 0.5) * vec2(1.15, 1.0)));\n  col *= mix(0.76, 1.0, vig);\n\n  gl_FragColor = vec4(col, 1.0);\n}\n'));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, "precision highp float;\nvarying vec2 vUv;\nuniform sampler2D uTex;\nuniform float uTime;\nuniform vec2 uRes;\nuniform vec2 uImgSize;\nuniform vec2 uMouse;\nuniform float uHit;      // decaying impact energy 0..1\nuniform float uSquash;   // damped spring oscillation -1..1\nuniform float uAudio;\nuniform float uSmoke;\n\nfloat hash21(vec2 p) {\n  p = fract(p * vec2(127.1, 311.7));\n  p += dot(p, p + 34.5);\n  return fract(p.x * p.y);\n}\n\nfloat vnoise2(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  f = f * f * (3.0 - 2.0 * f);\n  return mix(\n    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),\n    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),\n    f.y\n  );\n}\n\nfloat fbm(vec2 p) {\n  float v = 0.0, a = 0.5;\n  for (int i = 0; i < 4; i++) {\n    v += a * vnoise2(p);\n    p = p * 2.05 + vec2(4.2, -3.1);\n    a *= 0.5;\n  }\n  return v;\n}\n\nvoid main() {\n  // Cover-fit UV for 16:9 image on any monitor aspect ratio\n  float screenAsp = uRes.x / max(uRes.y, 1.0);\n  float imgAsp = uImgSize.x / max(uImgSize.y, 1.0);\n  vec2 uv = vUv;\n  if (screenAsp > imgAsp) {\n    float sc = imgAsp / screenAsp;\n    uv.y = (uv.y - 0.5) * sc + 0.5;\n  } else {\n    float sc = screenAsp / imgAsp;\n    uv.x = (uv.x - 0.5) * sc + 0.5;\n  }\n\n  // Subtle 2.5D breathing & parallax\n  vec2 par = (uMouse - 0.5) * 0.014;\n  uv = (uv - 0.5) * 0.97 + 0.5 + par;\n\n  // Localized elastic squash-and-stretch centered on the carved wooden fish\n  // In bottom-up GL UV: wooden fish body center is near (0.51, 0.54)\n  vec2 center = vec2(0.51, 0.54);\n  vec2 d = uv - center;\n  vec2 dAsp = vec2(d.x * 1.45, d.y);\n  float dist = length(dAsp);\n\n  // Soft Gaussian mask covering only the wooden fish body (table stays solid!)\n  float fishMask = exp(-dist * dist * 14.5) * smoothstep(0.24, 0.40, uv.y);\n\n  // Compress vertically & widen slightly on strike, rebounding elastically\n  vec2 deform = vec2(-d.x * uSquash * 0.055, d.y * uSquash * 0.115 + uSquash * 0.014) * fishMask;\n\n  // Acoustic shockwave ripple traveling outward on strike\n  float waveR = (1.0 - uHit) * 0.58;\n  float wave = exp(-pow((dist - waveR) * 26.0, 2.0)) * uHit * 0.008;\n  vec2 waveOff = normalize(d + vec2(0.0001)) * wave;\n\n  vec2 sampleUv = clamp(uv + deform + waveOff, vec2(0.002), vec2(0.998));\n  // WebGL texture upload without UNPACK_FLIP_Y flips Y -> handle uniformly via vUv\n  vec3 col = texture2D(uTex, vec2(sampleUv.x, 1.0 - sampleUv.y)).rgb;\n\n  // Warm breathing temple candlelight from upper-left\n  float candle = 0.96 + 0.04 * sin(uTime * 2.4) + 0.025 * sin(uTime * 5.7) + uAudio * 0.06;\n  float leftLight = smoothstep(0.95, 0.08, uv.x) * smoothstep(0.15, 0.88, uv.y);\n  col *= mix(0.94, 1.06 * candle, leftLight);\n\n  // Warm golden resonant glow radiating from the wooden fish on hit\n  float glow = exp(-dist * dist * 7.0) * (uHit * 0.42 + uAudio * 0.12);\n  col += vec3(1.0, 0.72, 0.28) * glow;\n\n  // Subtle golden halo edge on acoustic wave\n  col += vec3(1.0, 0.80, 0.42) * exp(-pow((dist - waveR) * 34.0, 2.0)) * uHit * 0.24;\n\n  // Delicate animated rising temple incense wisps on left side\n  if (uSmoke > 0.01) {\n    vec2 sp = vec2((uv.x - 0.22) * 3.8, (uv.y - 0.42) * 2.2);\n    float sway = sin(sp.y * 2.6 - uTime * 0.75) * 0.35;\n    float plume = exp(-pow((sp.x + sway * 0.55) * 1.55, 2.0))\n                * smoothstep(0.0, 0.45, sp.y)\n                * smoothstep(1.35, 0.35, sp.y);\n    if (plume > 0.012) {\n      float wisp1 = fbm(vec2(sp.x * 1.4 + sway, sp.y * 1.3 - uTime * 0.28));\n      float wisp2 = fbm(vec2(sp.x * 2.6 - sway * 1.2, sp.y * 2.1 - uTime * 0.42));\n      float smokeVal = smoothstep(0.36, 0.78, wisp1 * 0.65 + wisp2 * 0.45) * plume * uSmoke * 0.22;\n      col += vec3(0.88, 0.82, 0.72) * smokeVal;\n    }\n  }\n\n  // Gentle warm vignette\n  float vig = smoothstep(1.22, 0.35, length((vUv - 0.5) * vec2(1.15, 1.0)));\n  col *= mix(0.76, 1.0, vig);\n\n  gl_FragColor = vec4(col, 1.0);\n}\n"));
   gl.linkProgram(prog); gl.useProgram(prog);
   const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
@@ -47,7 +47,7 @@
   const fg = document.getElementById('fg'), ctx = fg.getContext('2d');
   const BLESSINGS = ['功德 +1', 'Bug -1', '暴富 +1', '摸鱼 +1', '烦恼 -1'];
   const cfg = { blessing: 0, autoTap: 0, beatTap: 0, smoke: 75, hideHud: 0 };
-  let W = 1280, H = 720, quality = 1.5, dpr = 1, t = 0, lastTs = 0, paused = false;
+  let W = 1280, H = 720, quality = 1.5, dpr = 1, maxFps = 60, t = 0, lastTs = 0, paused = false;
   let ptr = { x: 0.5, y: 0.5, active: false, down: false }, wasDown = false;
   let smooth = { x: 0.5, y: 0.5 };
   let hit = 0, springX = 0, springV = 0, autoAccum = 0, beatCooldown = 0, audioLevel = 0;
@@ -59,6 +59,18 @@
     vy: -0.010 - Math.random() * 0.016,
     ph: Math.random() * Math.PI * 2
   }));
+  // Draw all drifting embers from one pre-rendered radial sprite instead of
+  // allocating a fresh radial gradient for every ember on every frame.
+  const emberSprite = document.createElement('canvas');
+  emberSprite.width = emberSprite.height = 64;
+  (() => {
+    const ec = emberSprite.getContext('2d');
+    const eg = ec.createRadialGradient(32, 32, 0, 32, 32, 32);
+    eg.addColorStop(0, 'rgba(255,224,148,1)');
+    eg.addColorStop(1, 'rgba(255,175,70,0)');
+    ec.fillStyle = eg;
+    ec.beginPath(); ec.arc(32, 32, 32, 0, Math.PI * 2); ec.fill();
+  })();
 
   function strike() {
     count++;
@@ -103,6 +115,7 @@
   function frame(ts) {
     requestAnimationFrame(frame);
     if (paused) return;
+    if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
     const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
     lastTs = ts;
     t += dt;
@@ -160,12 +173,11 @@
       const ex = (em.x + Math.sin(t * 0.65 + em.ph) * 0.016) * W;
       const ey = em.y * H;
       const alpha = (em.burst !== undefined ? Math.min(1, em.burst) * 0.85 : 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.6 + em.ph)));
-      const rg = ctx.createRadialGradient(ex, ey, 0, ex, ey, em.r * 3.4);
-      rg.addColorStop(0, `rgba(255,224,148,${alpha.toFixed(3)})`);
-      rg.addColorStop(1, 'rgba(255,175,70,0)');
-      ctx.fillStyle = rg;
-      ctx.beginPath(); ctx.arc(ex, ey, em.r * 3.4, 0, Math.PI * 2); ctx.fill();
+      const er = em.r * 3.4;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(emberSprite, ex - er, ey - er, er * 2, er * 2);
     }
+    ctx.globalAlpha = 1;
 
     // Concentric gold-leaf Zen acoustic rings
     for (let i = ripples.length - 1; i >= 0; i--) {
@@ -239,7 +251,10 @@
     const d = e.data; if (!d || typeof d !== 'object') return;
     if (d.type === 'luminous:params' && d.values) {
       for (const k in d.values) if (k in cfg) cfg[k] = Number(d.values[k]);
-    } else if (d.type === 'luminous:config') { if (typeof d.quality === 'number') { quality = d.quality; resize(); } } else if (d.type === 'luminous:pointer') {
+    } else if (d.type === 'luminous:config') {
+      if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
+      if (typeof d.quality === 'number') { quality = d.quality; resize(); }
+    } else if (d.type === 'luminous:pointer') {
       ptr.x = d.x; ptr.y = d.y; ptr.active = !!d.active; ptr.down = !!d.down;
     } else if (d.type === 'luminous:audio') {
       const b = d.bass || 0;

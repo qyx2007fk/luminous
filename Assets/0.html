@@ -53,7 +53,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     gl_Position = vec4(aPos, 0.0, 1.0);
   }`;
 
-  const fsSrc = `
+  let fsSrc = `
   precision highp float;
   varying vec2 vUv;
   uniform sampler2D uSharp;
@@ -189,6 +189,16 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }`;
 
+  // WebGL1 exposes screen-space derivatives on desktop GPUs. They give the
+  // raindrop refraction gradient from the already sampled drop height instead
+  // of evaluating the expensive Drops() field two more times per pixel.
+  if (gl.getExtension('OES_standard_derivatives')) {
+    fsSrc = '#extension GL_OES_standard_derivatives : enable\n' + fsSrc.replace(
+      '    vec2 e = vec2(0.0012, 0.0);\n    float cx = Drops(uv + e, T, staticAmt, layer1, layer2).x;\n    float cy = Drops(uv + e.yx, T, staticAmt, layer1, layer2).x;\n    vec2 n = vec2(cx - c.x, cy - c.x);',
+      '    vec2 n = vec2(dFdx(c.x), dFdy(c.x)) * (0.0012 * uRes.y);'
+    );
+  }
+
   function compile(type, src) {
     const s = gl.createShader(type);
     gl.shaderSource(s, src);
@@ -252,18 +262,25 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   addEventListener('resize', resize);
   resize();
 
+  let gradeMode = -1, gradeMinute = -1, gradeCache = null;
   function getTimeGrade() {
     const mode = parseInt(props.timeMode || '0', 10) || 0;
-    let h = new Date().getHours() + new Date().getMinutes() / 60;
+    const now = new Date();
+    const minute = now.getHours() * 60 + now.getMinutes();
+    if (gradeCache != null && gradeMode === mode && gradeMinute === minute) return gradeCache;
+    let h = now.getHours() + now.getMinutes() / 60;
     if (mode === 1) h = 7.5;   // 清晨
     else if (mode === 2) h = 14.0; // 阴雨
     else if (mode === 3) h = 18.5; // 暮蓝
     else if (mode === 4) h = 23.0; // 雨夜
 
-    if (h >= 5.5 && h < 10.0) return { tint: [1.06, 0.98, 0.90], exp: 1.12 }; // Dawn amber-mist
-    if (h >= 10.0 && h < 17.0) return { tint: [0.92, 0.98, 1.05], exp: 1.06 }; // Overcast rain
-    if (h >= 17.0 && h < 20.5) return { tint: [0.90, 0.96, 1.12], exp: 1.00 }; // Blue hour dusk
-    return { tint: [0.96, 0.98, 1.04], exp: 0.95 }; // Midnight neon rain
+    if (h >= 5.5 && h < 10.0) gradeCache = { tint: [1.06, 0.98, 0.90], exp: 1.12 }; // Dawn amber-mist
+    else if (h >= 10.0 && h < 17.0) gradeCache = { tint: [0.92, 0.98, 1.05], exp: 1.06 }; // Overcast rain
+    else if (h >= 17.0 && h < 20.5) gradeCache = { tint: [0.90, 0.96, 1.12], exp: 1.00 }; // Blue hour dusk
+    else gradeCache = { tint: [0.96, 0.98, 1.04], exp: 0.95 }; // Midnight neon rain
+    gradeMode = mode;
+    gradeMinute = minute;
+    return gradeCache;
   }
 
   function frame(ts) {
