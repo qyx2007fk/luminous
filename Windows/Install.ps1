@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PayloadRoot = Split-Path -Parent $ScriptDir
 $VersionFile = Join-Path $PayloadRoot 'VERSION'
-$AppVersion = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { '3.2.4' }
+$AppVersion = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { '3.2.5' }
 $DefaultInstallDir = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'Luminous'
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     $InstallDir = $DefaultInstallDir
