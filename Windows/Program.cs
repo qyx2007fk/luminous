@@ -37,7 +37,7 @@ namespace Luminous
         readonly Grid root;
         readonly Wallpaper preview = new Wallpaper();
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
-        readonly Forms.ToolStripMenuItem toggle = new Forms.ToolStripMenuItem();
+        TrayMenu trayMenu;
         readonly DispatcherTimer reconnect = new DispatcherTimer();
         readonly DispatcherTimer visibilityWatch = new DispatcherTimer();
         readonly int taskbarCreated = Desktop.RegisterWindowMessage("TaskbarCreated");
@@ -205,19 +205,53 @@ namespace Luminous
 
         void SetupTray()
         {
-            var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("打开 Luminous", null, (o, e) => Reveal());
-            menu.Items.Add("设置…", null, (o, e) => Run(OpenSettings));
-            toggle.Click += (o, e) => Run(Toggle);
-            menu.Items.Add(toggle);
-            menu.Items.Add("恢复系统桌面", null, (o, e) => Run(Stop));
-            menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("退出 Luminous", null, (o, e) => { exiting = true; Close(); });
-            tray.ContextMenuStrip = menu;
+            // The redesigned tray menu is opened by a primary click. Do not
+            // assign a ContextMenuStrip, otherwise Windows also opens the old
+            // WinForms menu on right click.
+            tray.ContextMenuStrip = null;
             tray.Text = "Luminous · 流光壁纸";
             tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
-            tray.DoubleClick += (o, e) => Reveal();
+            tray.MouseUp += (o, e) => {
+                if (e.Button == Forms.MouseButtons.Left) ShowTrayMenu();
+            };
             tray.Visible = true;
+        }
+
+        void ShowTrayMenu()
+        {
+            if (trayMenu != null)
+            {
+                CloseTrayMenu();
+                return;
+            }
+
+            bool attached = desktop.Attached && store.Active != null;
+            bool running = attached && !store.Paused;
+            string status = !attached ? "未应用" : store.Paused ? "已暂停" : "运行中";
+            TrayMenu menu = null;
+            menu = new TrayMenu(running, store.Paused, attached, status,
+                () => Run(Reveal),
+                () => Run(OpenSettings),
+                () => Run(Toggle),
+                () => Run(Stop),
+                () => { exiting = true; Close(); });
+            trayMenu = menu;
+            menu.Closed += (o, e) => { if (ReferenceEquals(trayMenu, menu)) trayMenu = null; };
+            try { menu.ShowNearCursor(); }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(trayMenu, menu)) trayMenu = null;
+                try { menu.Close(); } catch (Exception) { }
+                Diag.Log("tray", "Menu failed: " + ex);
+            }
+        }
+
+        void CloseTrayMenu()
+        {
+            TrayMenu menu = trayMenu;
+            trayMenu = null;
+            if (menu == null) return;
+            try { menu.Close(); } catch (Exception) { }
         }
 
         void Reveal()
@@ -781,8 +815,8 @@ namespace Luminous
             preview.Pause(suspended || hidePreview);
             desktop.Pause(suspended || focusPause || store.Paused);
             var button = Get<Button>("Toggle");
-            toggle.Enabled = button.IsEnabled = desktop.Attached;
-            button.Content = toggle.Text = store.Paused ? "继续播放" : "暂停播放";
+            button.IsEnabled = desktop.Attached;
+            button.Content = store.Paused ? "继续播放" : "暂停播放";
             string mode = store.Paused ? "已暂停" : focusPause ? "专注暂停" : suspended ? "节能暂停" : "桌面";
             Get<TextBlock>("Status").Text = store.Active == null ? "当前使用系统壁纸"
                 : desktop.Attached ? mode + "  ·  " + store.Active.Name : "桌面未连接，请重新应用";
@@ -857,6 +891,7 @@ namespace Luminous
             retiring.Clear();
             desktop.Dispose();
             preview.Dispose();
+            CloseTrayMenu();
             tray.Dispose();
             base.OnClosed(e);
         }
@@ -879,7 +914,7 @@ namespace Luminous
                         }
                         catch (Exception)
                         {
-                            MessageBox.Show("Luminous 正在运行，请双击系统托盘图标。");
+                            MessageBox.Show("Luminous 正在运行，请左键单击系统托盘图标打开菜单。");
                         }
                     }
                     return;
