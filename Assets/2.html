@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#050811;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
+html,body{width:100%;height:100%;overflow:hidden;background:#03060f;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","Microsoft YaHei UI",sans-serif}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
-#center{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;user-select:none;width:min(460px,70vw);transition:opacity .45s ease}
-#center .tag{font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:rgba(195,225,245,.62);margin-bottom:10px;opacity:0;transition:opacity .4s ease}
+#center{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;user-select:none;width:min(480px,70vw);transition:opacity .42s ease}
+#center .tag{font-size:10.5px;font-weight:500;letter-spacing:.38em;text-transform:uppercase;color:rgba(205,232,248,.62);margin-bottom:10px;opacity:0;transition:opacity .4s ease}
 #center.has-media .tag{opacity:1}
-#center .song{font-size:clamp(18px,2.2vw,30px);font-weight:500;color:rgba(255,255,255,.95);letter-spacing:.03em;text-shadow:0 6px 28px rgba(0,0,0,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(8px);transition:opacity .45s ease,transform .45s ease}
+#center .song{font-size:clamp(18px,2.25vw,31px);font-weight:500;color:rgba(255,255,255,.96);letter-spacing:.03em;text-shadow:0 6px 28px rgba(0,0,0,.65);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(8px);transition:opacity .42s ease,transform .42s ease}
 #center.has-media .song{opacity:1;transform:translateY(0)}
-#center .artist{margin-top:7px;font-size:clamp(12px,1.2vw,16px);font-weight:400;color:rgba(205,222,240,.74);letter-spacing:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(8px);transition:opacity .5s ease .06s,transform .5s ease .06s}
+#center .artist{margin-top:8px;font-size:clamp(12px,1.15vw,15.5px);font-weight:400;color:rgba(210,228,245,.74);letter-spacing:.14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(8px);transition:opacity .48s ease .05s,transform .48s ease .05s}
 #center.has-media .artist{opacity:1;transform:translateY(0)}
-#center .idle-clock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:0;transition:opacity .45s ease}
+#center .idle-clock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:0;transition:opacity .42s ease}
 #center.show-idle .idle-clock{opacity:1}
 #center.has-media .idle-clock{opacity:0}
-#center .idle-clock .hm{font-size:clamp(42px,6.2vw,88px);font-weight:200;letter-spacing:.06em;color:rgba(255,255,255,.90);font-variant-numeric:tabular-nums;text-shadow:0 8px 34px rgba(0,0,0,.55)}
-#center .idle-clock .dt{margin-top:8px;font-size:clamp(11px,1.1vw,15px);letter-spacing:.22em;color:rgba(210,226,242,.66)}
+#center .idle-clock .hm{font-size:clamp(44px,6.4vw,92px);font-weight:200;letter-spacing:.06em;color:rgba(255,255,255,.92);font-variant-numeric:tabular-nums;text-shadow:0 8px 36px rgba(0,0,0,.58)}
+#center .idle-clock .dt{margin-top:9px;font-size:clamp(11px,1.08vw,14.5px);letter-spacing:.24em;color:rgba(214,230,246,.68)}
 </style>
 </head>
 <body>
@@ -42,37 +42,155 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   const dtEl = document.getElementById('dt');
 
   const PALETTES = [
-    { bg0: '#040812', bg1: '#0a1829', a: [110, 238, 212], b: [76, 156, 255], c: [185, 252, 242] }, // 星云青
-    { bg0: '#0b0807', bg1: '#1d130c', a: [255, 194, 112], b: [232, 118, 68], c: [255, 238, 198] }, // 琥珀金
-    { bg0: '#090614', bg1: '#19102e', a: [186, 128, 255], b: [92, 186, 255], c: [244, 196, 255] }, // 霓虹紫
-    { bg0: '#070a10', bg1: '#141c29', a: [224, 238, 255], b: [142, 182, 224], c: [255, 255, 255] }  // 极光白
+    { bg0: '#030712', bg1: '#0a1b30', nebA: [46, 214, 198], nebB: [56, 118, 255], a: [110, 242, 216], b: [76, 158, 255], c: [215, 254, 248] }, // 星云青
+    { bg0: '#0b0605', bg1: '#23130b', nebA: [255, 166, 78], nebB: [198, 66, 86],  a: [255, 196, 112], b: [238, 112, 68], c: [255, 242, 212] }, // 琥珀金
+    { bg0: '#080515', bg1: '#1c1038', nebA: [178, 92, 255], nebB: [62, 168, 255], a: [194, 132, 255], b: [86, 192, 255], c: [246, 214, 255] }, // 霓虹紫
+    { bg0: '#050912', bg1: '#142034', nebA: [168, 212, 255], nebB: [94, 146, 214], a: [228, 242, 255], b: [138, 186, 236], c: [255, 255, 255] }  // 极光白
   ];
 
   let props = { theme: '0', sens: '75', orbit: '1', _clock: '1', _music: '1' };
   let speed = 1, maxFps = 60, quality = 1.5, paused = false;
   let pointer = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5, active: false };
   let audio = { level: 0, bass: 0, mid: 0, high: 0, beat: 0, active: false, bands: new Array(32).fill(0) };
-  let smoothBands = new Float32Array(32);
+  const smoothBands = new Float32Array(32);
   let media = { title: '', artist: '', playing: false };
-  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0, rafId = 0;
+  let lastSongText = '', lastArtistText = '', lastHm = '', lastDt = '';
+  let W = 0, H = 0, dpr = 1, t = 0, lastTs = 0, clockTimer = 0;
+  let cachedTheme = -1, cachedW = 0, cachedH = 0;
 
-  // Starfield & reactive sparks
-  const stars = Array.from({ length: 140 }, () => ({
+  // Offscreen caches (rebuilt only on resize or theme change — zero per-frame gradient allocs!)
+  const bgCache = document.createElement('canvas');
+  const bgCtx = bgCache.getContext('2d', { alpha: false });
+  const glowSprite = document.createElement('canvas');
+  glowSprite.width = 256; glowSprite.height = 256;
+  const glowCtx = glowSprite.getContext('2d');
+  const holeSprite = document.createElement('canvas');
+  holeSprite.width = 256; holeSprite.height = 256;
+  const holeCtx = holeSprite.getContext('2d');
+  const starSprite = document.createElement('canvas');
+  starSprite.width = 48; starSprite.height = 48;
+  const starCtx = starSprite.getContext('2d');
+
+  // Pre-allocated starfield & orbital luminescence dust pools
+  const stars = Array.from({ length: 165 }, (_, i) => ({
     x: Math.random(), y: Math.random(),
-    z: 0.25 + Math.random() * 0.75,
-    r: 0.5 + Math.random() * 1.4,
-    ph: Math.random() * Math.PI * 2
+    z: 0.22 + Math.random() * 0.78,
+    r: (i % 13 === 0 ? 1.65 : 0.55) + Math.random() * 1.15,
+    ph: Math.random() * Math.PI * 2,
+    bright: i % 11 === 0
   }));
-  const sparks = Array.from({ length: 72 }, (_, i) => ({
-    ang: (i / 72) * Math.PI * 2,
-    rad: 1 + Math.random() * 0.35,
-    vel: 0.08 + Math.random() * 0.22,
-    size: 0.8 + Math.random() * 1.8,
-    alpha: Math.random(),
-    band: i % 32
+  const sparks = Array.from({ length: 84 }, (_, i) => ({
+    ang: (i / 84) * Math.PI * 2,
+    rad: 1.0 + Math.random() * 0.65,
+    vel: 0.06 + Math.random() * 0.20,
+    size: 1.2 + Math.random() * 2.2,
+    band: i % 32,
+    dir: i % 2 === 0 ? 1 : -1
   }));
-  const shockwaves = [];
+  const shockwaves = Array.from({ length: 4 }, () => ({ active: false, r: 1, alpha: 0 }));
   let prevBeat = 0;
+
+  // Pre-allocated ribbon vertex buffer (zero GC per frame)
+  const RIBBON_N = 108;
+  const ribX = new Float32Array(RIBBON_N + 1);
+  const ribY = new Float32Array(RIBBON_N + 1);
+
+  function rgba(rgb, a) {
+    return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + a.toFixed(3) + ')';
+  }
+
+  function currentPaletteIndex() {
+    return Math.max(0, Math.min(PALETTES.length - 1, parseInt(props.theme || '0', 10) || 0));
+  }
+
+  function rebuildSprites(pal) {
+    // Central ambient bloom sprite (drawn via drawImage + globalAlpha)
+    glowCtx.clearRect(0, 0, 256, 256);
+    const g = glowCtx.createRadialGradient(128, 128, 14, 128, 128, 128);
+    g.addColorStop(0, rgba(pal.a, 0.52));
+    g.addColorStop(0.36, rgba(pal.b, 0.26));
+    g.addColorStop(0.72, rgba(pal.nebA, 0.07));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    glowCtx.fillStyle = g;
+    glowCtx.fillRect(0, 0, 256, 256);
+
+    // Central dark eclipse readability mask sprite
+    holeCtx.clearRect(0, 0, 256, 256);
+    const h = holeCtx.createRadialGradient(128, 128, 20, 128, 128, 126);
+    h.addColorStop(0, 'rgba(3,6,14,0.72)');
+    h.addColorStop(0.72, 'rgba(3,6,14,0.34)');
+    h.addColorStop(0.92, 'rgba(3,6,14,0.08)');
+    h.addColorStop(1, 'rgba(3,6,14,0)');
+    holeCtx.fillStyle = h;
+    holeCtx.fillRect(0, 0, 256, 256);
+
+    // Soft star/spark halo sprite
+    starCtx.clearRect(0, 0, 48, 48);
+    const s = starCtx.createRadialGradient(24, 24, 0, 24, 24, 24);
+    s.addColorStop(0, 'rgba(255,255,255,1)');
+    s.addColorStop(0.24, rgba(pal.c, 0.85));
+    s.addColorStop(0.55, rgba(pal.a, 0.24));
+    s.addColorStop(1, 'rgba(0,0,0,0)');
+    starCtx.fillStyle = s;
+    starCtx.fillRect(0, 0, 48, 48);
+  }
+
+  function rebuildBackground(themeIdx) {
+    if (W < 2 || H < 2) return;
+    const pal = PALETTES[themeIdx];
+    bgCache.width = W;
+    bgCache.height = H;
+
+    // 1. Deep celestial radial base
+    const base = bgCtx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.06, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+    base.addColorStop(0, pal.bg1);
+    base.addColorStop(0.56, pal.bg0);
+    base.addColorStop(1, '#020309');
+    bgCtx.fillStyle = base;
+    bgCtx.fillRect(0, 0, W, H);
+
+    // 2. Asymmetric layered deep-space nebula clouds
+    bgCtx.globalCompositeOperation = 'lighter';
+    const clouds = [
+      { x: W * 0.24, y: H * 0.30, rx: W * 0.44, ry: H * 0.40, col: pal.nebA, a: 0.14 },
+      { x: W * 0.78, y: H * 0.68, rx: W * 0.46, ry: H * 0.42, col: pal.nebB, a: 0.14 },
+      { x: W * 0.66, y: H * 0.22, rx: W * 0.30, ry: H * 0.28, col: pal.a,    a: 0.08 },
+      { x: W * 0.32, y: H * 0.78, rx: W * 0.34, ry: H * 0.30, col: pal.b,    a: 0.09 }
+    ];
+    for (let i = 0; i < clouds.length; i++) {
+      const cl = clouds[i];
+      bgCtx.save();
+      bgCtx.translate(cl.x, cl.y);
+      bgCtx.scale(cl.rx, cl.ry);
+      const cg = bgCtx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      cg.addColorStop(0, rgba(cl.col, cl.a));
+      cg.addColorStop(0.55, rgba(cl.col, cl.a * 0.28));
+      cg.addColorStop(1, 'rgba(0,0,0,0)');
+      bgCtx.fillStyle = cg;
+      bgCtx.beginPath();
+      bgCtx.arc(0, 0, 1, 0, Math.PI * 2);
+      bgCtx.fill();
+      bgCtx.restore();
+    }
+
+    // 3. Subtle diagonal milky-way stardust veil
+    bgCtx.save();
+    bgCtx.translate(W * 0.5, H * 0.5);
+    bgCtx.rotate(-0.34);
+    const band = bgCtx.createLinearGradient(0, -H * 0.34, 0, H * 0.34);
+    band.addColorStop(0, 'rgba(0,0,0,0)');
+    band.addColorStop(0.5, rgba(pal.c, 0.036));
+    band.addColorStop(1, 'rgba(0,0,0,0)');
+    bgCtx.fillStyle = band;
+    bgCtx.fillRect(-W * 0.8, -H * 0.34, W * 1.6, H * 0.68);
+    bgCtx.restore();
+    bgCtx.globalCompositeOperation = 'source-over';
+
+    rebuildSprites(pal);
+    cachedTheme = themeIdx;
+    cachedW = W;
+    cachedH = H;
+  }
 
   function reportSchema() {
     parent.postMessage({
@@ -92,12 +210,25 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 
   function updateClock() {
     const d = new Date();
-    hmEl.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const wk = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-    dtEl.textContent = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 · ' + wk[d.getDay()];
+    const dt = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日  ·  ' + wk[d.getDay()];
+    if (hm !== lastHm) { lastHm = hm; hmEl.textContent = hm; }
+    if (dt !== lastDt) { lastDt = dt; dtEl.textContent = dt; }
   }
-  updateClock();
-  setInterval(updateClock, 5000);
+
+  function syncClockTimer() {
+    const showMusic = props._music !== '0' && media.playing && !!media.title;
+    const showClock = props._clock !== '0' && props._clock !== 'false';
+    const needClock = showClock && !showMusic && !paused;
+    if (needClock) {
+      updateClock();
+      if (!clockTimer) clockTimer = setInterval(updateClock, 5000);
+    } else if (clockTimer) {
+      clearInterval(clockTimer);
+      clockTimer = 0;
+    }
+  }
 
   function syncCenterUI() {
     const showMusic = props._music !== '0' && media.playing && !!media.title;
@@ -105,128 +236,158 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     centerEl.classList.toggle('has-media', showMusic);
     centerEl.classList.toggle('show-idle', showClock && !showMusic);
     if (showMusic) {
-      songEl.textContent = media.title;
-      artistEl.textContent = media.artist || '正在播放';
+      const nextSong = media.title || '';
+      const nextArtist = media.artist || '正在播放';
+      if (nextSong !== lastSongText) { lastSongText = nextSong; songEl.textContent = nextSong; }
+      if (nextArtist !== lastArtistText) { lastArtistText = nextArtist; artistEl.textContent = nextArtist; }
     }
+    syncClockTimer();
   }
 
   function resize() {
-    dpr = (quality < 0.85 ? Math.max(1, (window.devicePixelRatio || 1) * 0.85) : Math.min(3, Math.max(window.devicePixelRatio || 1, quality)));
-    W = Math.max(1, Math.floor(innerWidth * dpr));
-    H = Math.max(1, Math.floor(innerHeight * dpr));
+    const native = window.devicePixelRatio || 1;
+    dpr = quality < 0.85 ? Math.max(1, native * 0.85) : Math.min(2.5, Math.max(native, quality));
+    W = Math.max(2, Math.floor(innerWidth * dpr));
+    H = Math.max(2, Math.floor(innerHeight * dpr));
     canvas.width = W;
     canvas.height = H;
+    rebuildBackground(currentPaletteIndex());
   }
   addEventListener('resize', resize);
   resize();
 
-  function rgba(rgb, a) {
-    return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + a.toFixed(3) + ')';
-  }
-
-  function drawAuroraRibbon(cx, cy, baseR, pal, phase, ampScale, colorRgb, alpha) {
-    const N = 96;
-    ctx.beginPath();
-    for (let i = 0; i <= N; i++) {
-      const f = i / N;
+  function drawAuroraRibbon(cx, cy, baseR, phase, ampScale, colorRgb, alpha, coreWidth) {
+    for (let i = 0; i <= RIBBON_N; i++) {
+      const f = i / RIBBON_N;
       const a = f * Math.PI * 2;
-      const sym = Math.abs(((f * 2) % 2) - 1); // mirror symmetry for harmony
+      const sym = Math.abs(((f * 2) % 2) - 1);
       const bIdx = Math.min(31, Math.floor(sym * 28));
       const energy = smoothBands[bIdx];
-      const organic = Math.sin(a * 3 + t * 0.65 + phase) * 0.024
-                    + Math.cos(a * 5 - t * 0.45 + phase * 1.7) * 0.015;
+      const organic = Math.sin(a * 3 + t * 0.58 + phase) * 0.022
+                    + Math.cos(a * 5 - t * 0.42 + phase * 1.65) * 0.014
+                    + Math.sin(a * 7 + t * 0.30 - phase) * 0.006;
       const r = baseR * (1.0 + organic + energy * ampScale);
-      const x = cx + Math.cos(a) * r;
-      const y = cy + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      ribX[i] = cx + Math.cos(a) * r;
+      ribY[i] = cy + Math.sin(a) * r;
     }
+    ctx.beginPath();
+    ctx.moveTo(ribX[0], ribY[0]);
+    for (let i = 1; i <= RIBBON_N; i++) ctx.lineTo(ribX[i], ribY[i]);
     ctx.closePath();
-    // Layered wide strokes approximate the neon halo far more cheaply than a
-    // full 2D shadow-blur pass on every animation frame.
-    ctx.strokeStyle = rgba(colorRgb, alpha * 0.08);
-    ctx.lineWidth = Math.max(8, 18 * dpr);
+
+    // Three cheap layered strokes emulate luminous optical bloom with zero shadowBlur
+    ctx.strokeStyle = rgba(colorRgb, alpha * 0.075);
+    ctx.lineWidth = Math.max(10, 22 * dpr);
     ctx.stroke();
-    ctx.strokeStyle = rgba(colorRgb, alpha * 0.14);
-    ctx.lineWidth = Math.max(4, 7 * dpr);
+    ctx.strokeStyle = rgba(colorRgb, alpha * 0.16);
+    ctx.lineWidth = Math.max(4, 8 * dpr);
     ctx.stroke();
     ctx.strokeStyle = rgba(colorRgb, alpha);
-    ctx.lineWidth = Math.max(1.2, 2.2 * dpr);
+    ctx.lineWidth = Math.max(1.2, coreWidth * dpr);
     ctx.stroke();
   }
 
   function frame(ts) {
-    rafId = requestAnimationFrame(frame);
-    if (paused) return;
+    requestAnimationFrame(frame);
+    if (paused || document.hidden) return;
     if (lastTs && (ts - lastTs) < (1000 / maxFps) - 1.5) return;
     const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
     lastTs = ts;
     t += dt * speed;
 
-    const pal = PALETTES[Math.max(0, Math.min(PALETTES.length - 1, parseInt(props.theme || '0', 10) || 0))];
+    const themeIdx = currentPaletteIndex();
+    if (themeIdx !== cachedTheme || W !== cachedW || H !== cachedH) rebuildBackground(themeIdx);
+    const pal = PALETTES[themeIdx];
     const sens = (parseFloat(props.sens || '75') || 75) / 100;
     const orbitOn = props.orbit !== '0';
 
-    pointer.sx += ((orbitOn && pointer.active ? pointer.x : 0.5) - pointer.sx) * Math.min(1, dt * 4.5);
-    pointer.sy += ((orbitOn && pointer.active ? pointer.y : 0.5) - pointer.sy) * Math.min(1, dt * 4.5);
+    pointer.sx += ((orbitOn && pointer.active ? pointer.x : 0.5) - pointer.sx) * Math.min(1, dt * 4.2);
+    pointer.sy += ((orbitOn && pointer.active ? pointer.y : 0.5) - pointer.sy) * Math.min(1, dt * 4.2);
 
     for (let i = 0; i < 32; i++) {
+      const idleWave = 0.055 + 0.038 * Math.sin(t * 1.1 + i * 0.38) + 0.018 * Math.cos(t * 0.65 - i * 0.21);
       const target = audio.active
-        ? Math.min(1.2, (audio.bands[i] || 0) * sens * 1.15)
-        : (0.045 + 0.035 * Math.sin(t * 1.15 + i * 0.42));
+        ? Math.min(1.25, (audio.bands[i] || 0) * sens * 1.18)
+        : idleWave;
       smoothBands[i] += (target - smoothBands[i]) * Math.min(1, dt * (target > smoothBands[i] ? 16 : 6));
     }
 
-    const bass = audio.active ? Math.min(1.2, audio.bass * sens) : (0.06 + 0.04 * Math.sin(t * 0.9));
+    const bass = audio.active ? Math.min(1.2, audio.bass * sens) : (0.07 + 0.045 * Math.sin(t * 0.85));
     const beat = audio.active ? Math.min(1.0, audio.beat * sens) : 0;
-    if (beat > 0.42 && prevBeat <= 0.42 && shockwaves.length < 4) {
-      shockwaves.push({ r: 1.0, alpha: 0.45 * beat });
+    if (beat > 0.42 && prevBeat <= 0.42) {
+      for (let i = 0; i < shockwaves.length; i++) {
+        if (!shockwaves[i].active) {
+          shockwaves[i].active = true;
+          shockwaves[i].r = 1.02;
+          shockwaves[i].alpha = 0.46 * beat;
+          break;
+        }
+      }
     }
     prevBeat = beat;
 
-    const ox = (pointer.sx - 0.5) * W * 0.06;
-    const oy = (pointer.sy - 0.5) * H * 0.06;
+    const ox = (pointer.sx - 0.5) * W * 0.055;
+    const oy = (pointer.sy - 0.5) * H * 0.055;
     const cx = W * 0.5 + ox;
     const cy = H * 0.5 + oy;
     const minDim = Math.min(W, H);
-    const baseR = minDim * (0.255 + bass * 0.022);
+    const baseR = minDim * (0.258 + bass * 0.022);
 
-    // 1. Deep atmospheric radial background
-    const bg = ctx.createRadialGradient(cx, cy, baseR * 0.15, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
-    bg.addColorStop(0, pal.bg1);
-    bg.addColorStop(0.55, pal.bg0);
-    bg.addColorStop(1, '#02040a');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
+    // 1. Blit pre-baked deep space nebula backdrop
+    ctx.drawImage(bgCache, 0, 0);
 
-    // 2. Volumetric ambient nebula bloom behind ring
+    // 2. Ambient pulsing central nebula halo (cached sprite, zero gradient alloc)
     ctx.globalCompositeOperation = 'lighter';
-    const glowR = baseR * (2.15 + bass * 0.55);
-    const nebula = ctx.createRadialGradient(cx, cy, baseR * 0.35, cx, cy, glowR);
-    nebula.addColorStop(0, rgba(pal.a, 0.14 + bass * 0.14));
-    nebula.addColorStop(0.45, rgba(pal.b, 0.08 + bass * 0.08));
-    nebula.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = nebula;
-    ctx.fillRect(0, 0, W, H);
+    const glowSize = baseR * (4.6 + bass * 1.05);
+    ctx.globalAlpha = Math.min(1, 0.36 + bass * 0.42);
+    ctx.drawImage(glowSprite, cx - glowSize * 0.5, cy - glowSize * 0.5, glowSize, glowSize);
 
-    // 3. Soft parallax stars
+    // 3. Parallax multi-depth starfield using pre-rendered star sprite
+    const highBoost = audio.active ? audio.high * 0.32 : 0;
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
-      const sx = ((s.x * W - ox * s.z * 0.9) % W + W) % W;
-      const sy = ((s.y * H - oy * s.z * 0.9) % H + H) % H;
-      const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * (0.7 + s.z) + s.ph));
-      ctx.fillStyle = rgba(pal.c, tw * (0.35 + audio.high * 0.35) * s.z);
-      ctx.beginPath();
-      ctx.arc(sx, sy, s.r * dpr, 0, Math.PI * 2);
-      ctx.fill();
+      const sx = ((s.x * W - ox * s.z * 0.95) % W + W) % W;
+      const sy = ((s.y * H - oy * s.z * 0.95) % H + H) % H;
+      const tw = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(t * (0.65 + s.z * 1.1) + s.ph));
+      const a = Math.min(1, tw * (0.34 + highBoost) * s.z);
+      if (s.bright) {
+        const sz = s.r * dpr * 6.8;
+        ctx.globalAlpha = a * 0.95;
+        ctx.drawImage(starSprite, sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+      } else {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = rgba(pal.c, a);
+        ctx.fillRect(sx, sy, s.r * dpr * 1.35, s.r * dpr * 1.35);
+      }
     }
+    ctx.globalAlpha = 1;
 
-    // 4. Beat shockwaves
-    for (let i = shockwaves.length - 1; i >= 0; i--) {
+    // 4. Precision outer astrolabe orbital guide ring & slow orbiting nodes
+    const outerR = baseR * 1.34;
+    ctx.strokeStyle = rgba(pal.c, 0.095 + bass * 0.06);
+    ctx.lineWidth = Math.max(1, 1.0 * dpr);
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Three slowly orbiting glowing nodes on the outer track
+    for (let k = 0; k < 3; k++) {
+      const na = t * (0.14 + k * 0.03) * (k === 1 ? -1 : 1) + k * 2.1;
+      const nx = cx + Math.cos(na) * outerR;
+      const ny = cy + Math.sin(na) * outerR;
+      const nsz = (10 + bass * 8) * dpr;
+      ctx.globalAlpha = 0.65 + bass * 0.3;
+      ctx.drawImage(starSprite, nx - nsz * 0.5, ny - nsz * 0.5, nsz, nsz);
+    }
+    ctx.globalAlpha = 1;
+
+    // 5. Expanding beat shockwaves
+    for (let i = 0; i < shockwaves.length; i++) {
       const sw = shockwaves[i];
-      sw.r += dt * (0.65 + bass * 0.5);
-      sw.alpha -= dt * 0.55;
-      if (sw.alpha <= 0.005) { shockwaves.splice(i, 1); continue; }
+      if (!sw.active) continue;
+      sw.r += dt * (0.68 + bass * 0.52);
+      sw.alpha -= dt * 0.52;
+      if (sw.alpha <= 0.006) { sw.active = false; continue; }
       ctx.beginPath();
       ctx.arc(cx, cy, baseR * sw.r, 0, Math.PI * 2);
       ctx.strokeStyle = rgba(pal.a, sw.alpha);
@@ -234,56 +395,58 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       ctx.stroke();
     }
 
-    // 5. Fine radial harmonic spectrum ticks around ring
-    const tickCount = 96;
+    // 6. Dual-color mirrored radial harmonic spectrum ticks (108 crisp tapered bars)
+    const tickCount = 108;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1.2, 1.8 * dpr);
     for (let i = 0; i < tickCount; i++) {
       const f = i / tickCount;
       const a = f * Math.PI * 2 - Math.PI * 0.5;
       const sym = Math.abs(((f * 2) % 2) - 1);
       const bVal = smoothBands[Math.min(31, Math.floor(sym * 30))];
-      const inner = baseR * 0.96;
-      const outer = baseR * (1.03 + bVal * 0.32);
+      const inner = baseR * 0.945;
+      const outer = baseR * (1.035 + bVal * 0.34);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      ctx.strokeStyle = rgba(i % 2 === 0 ? pal.a : pal.b, 0.20 + bVal * 0.68);
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
-      ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
-      ctx.strokeStyle = rgba(i % 2 === 0 ? pal.a : pal.b, 0.18 + bVal * 0.62);
-      ctx.lineWidth = Math.max(1, 1.5 * dpr);
+      ctx.moveTo(cx + ca * inner, cy + sa * inner);
+      ctx.lineTo(cx + ca * outer, cy + sa * outer);
       ctx.stroke();
     }
 
-    // 6. Layered liquid-light orbital ribbons
-    // The ribbon helper draws its own cheap layered halo; no shadowBlur here.
-    drawAuroraRibbon(cx, cy, baseR * 1.01, pal, 0.0, 0.22, pal.a, 0.78);
-    drawAuroraRibbon(cx, cy, baseR * 0.985, pal, 2.1, 0.16, pal.b, 0.62);
-    drawAuroraRibbon(cx, cy, baseR * 1.0, pal, 4.2, 0.10, pal.c, 0.86);
+    // 7. Three counter-flowing liquid-aurora orbital ribbons
+    drawAuroraRibbon(cx, cy, baseR * 1.015, 0.0,  0.23, pal.a, 0.80, 2.3);
+    drawAuroraRibbon(cx, cy, baseR * 0.985, 2.15, 0.17, pal.b, 0.66, 1.9);
+    drawAuroraRibbon(cx, cy, baseR * 1.00,  4.3,  0.11, pal.c, 0.90, 1.6);
 
-    // 7. Inner soft eclipse mask so central text/clock reads effortlessly
+    // 8. Soft central eclipse readability mask (pre-baked sprite)
     ctx.globalCompositeOperation = 'source-over';
-    const hole = ctx.createRadialGradient(cx, cy, baseR * 0.25, cx, cy, baseR * 0.94);
-    hole.addColorStop(0, 'rgba(4,8,16,0.52)');
-    hole.addColorStop(0.85, 'rgba(4,8,16,0.22)');
-    hole.addColorStop(1, 'rgba(4,8,16,0)');
-    ctx.fillStyle = hole;
-    ctx.beginPath();
-    ctx.arc(cx, cy, baseR * 0.96, 0, Math.PI * 2);
-    ctx.fill();
+    const holeSize = baseR * 1.92;
+    ctx.drawImage(holeSprite, cx - holeSize * 0.5, cy - holeSize * 0.5, holeSize, holeSize);
 
-    // 8. High-frequency drifting orbital light dust
+    // Subtle hairline inner glass bezel ring
+    ctx.strokeStyle = rgba(pal.c, 0.14 + bass * 0.12);
+    ctx.lineWidth = Math.max(1, 1.0 * dpr);
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseR * 0.87, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 9. Orbital light dust blitted from star sprite
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < sparks.length; i++) {
       const sp = sparks[i];
       const e = smoothBands[sp.band];
-      sp.ang += dt * (0.08 + e * 0.25) * (i % 2 === 0 ? 1 : -1);
-      sp.rad += dt * sp.vel * (0.35 + e * 2.2);
-      if (sp.rad > 2.1) { sp.rad = 0.98; sp.ang = Math.random() * Math.PI * 2; }
-      const fade = Math.sin(Math.min(1, (sp.rad - 0.98) / 1.12) * Math.PI);
+      sp.ang += dt * (0.075 + e * 0.24) * sp.dir;
+      sp.rad += dt * sp.vel * (0.32 + e * 2.1);
+      if (sp.rad > 2.15) { sp.rad = 0.98; sp.ang = Math.random() * Math.PI * 2; }
+      const fade = Math.sin(Math.min(1, (sp.rad - 0.98) / 1.17) * Math.PI);
       const px = cx + Math.cos(sp.ang) * baseR * sp.rad;
       const py = cy + Math.sin(sp.ang) * baseR * sp.rad;
-      ctx.fillStyle = rgba(pal.c, fade * (0.28 + e * 0.65));
-      ctx.beginPath();
-      ctx.arc(px, py, sp.size * dpr * (0.8 + e * 0.7), 0, Math.PI * 2);
-      ctx.fill();
+      const sz = sp.size * dpr * (2.8 + e * 2.4);
+      ctx.globalAlpha = Math.min(1, fade * (0.26 + e * 0.66));
+      ctx.drawImage(starSprite, px - sz * 0.5, py - sz * 0.5, sz, sz);
     }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
 
@@ -294,7 +457,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
       if (typeof d.speed === 'number') speed = d.speed;
       if (typeof d.fps === 'number') maxFps = Math.max(24, d.fps);
       if (typeof d.quality === 'number') { quality = d.quality; resize(); }
-    } else if (d.type === 'luminous:props' && d.values) {
+    } else if ((d.type === 'luminous:props' || d.type === 'luminous:params') && d.values) {
       props = Object.assign(props, d.values);
       syncCenterUI();
     } else if (d.type === 'luminous:pointer') {
@@ -307,12 +470,13 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
     } else if (d.type === 'luminous:pause') {
       paused = !!d.paused;
       lastTs = 0;
+      syncClockTimer();
     }
   });
 
   syncCenterUI();
   reportSchema();
-  rafId = requestAnimationFrame(frame);
+  requestAnimationFrame(frame);
 })();
 </script>
 </body>
