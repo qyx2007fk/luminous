@@ -74,6 +74,27 @@ namespace Luminous
             Props.Add(new SceneProp { Key = key, Value = value });
         }
 
+        public bool PropsEqual(Scene other)
+        {
+            if (other == null) return false;
+            var a = Props ?? new List<SceneProp>();
+            var b = other.Props ?? new List<SceneProp>();
+            var mapA = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (int i = 0; i < a.Count; i++)
+                if (a[i] != null && !string.IsNullOrEmpty(a[i].Key)) mapA[a[i].Key] = a[i].Value ?? "";
+            var mapB = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (int i = 0; i < b.Count; i++)
+                if (b[i] != null && !string.IsNullOrEmpty(b[i].Key)) mapB[b[i].Key] = b[i].Value ?? "";
+            if (mapA.Count != mapB.Count) return false;
+            foreach (var kv in mapA)
+            {
+                string otherVal;
+                if (!mapB.TryGetValue(kv.Key, out otherVal) || !string.Equals(kv.Value, otherVal, StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
+        }
+
         public void RestoreLight()
         {
             if (Lamp > 0 && Points.Count == 0)
@@ -662,6 +683,38 @@ namespace Luminous
 
         // Apply the EXIF orientation so imported photos match macOS ImageIO's
         // kCGImageSourceCreateThumbnailWithTransform behaviour.
+        public static int ReadWicOrientation(Stream stream)
+        {
+            if (stream == null || !stream.CanSeek) return 1;
+            try
+            {
+                stream.Position = 0;
+                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                var meta = frame.Metadata as BitmapMetadata;
+                if (meta != null)
+                {
+                    foreach (string query in new[] { "System.Photo.Orientation", "/app1/ifd/{ushort=274}", "/ifd/{ushort=274}" })
+                    {
+                        try
+                        {
+                            if (meta.ContainsQuery(query))
+                            {
+                                object raw = meta.GetQuery(query);
+                                if (raw != null)
+                                {
+                                    int val = Convert.ToInt32(raw);
+                                    if (val >= 1 && val <= 8) return val;
+                                }
+                            }
+                        }
+                        catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception) { }
+            return 1;
+        }
+
         public static BitmapSource Rotate(BitmapSource source, int orientation)
         {
             if (source == null || orientation <= 1 || orientation > 8) return source;

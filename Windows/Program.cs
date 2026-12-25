@@ -38,8 +38,12 @@ namespace Luminous
         readonly Wallpaper preview = new Wallpaper();
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         TrayMenu trayMenu;
+        LockScreenMenu lockScreenMenu;
         readonly DispatcherTimer reconnect = new DispatcherTimer();
         readonly DispatcherTimer visibilityWatch = new DispatcherTimer();
+        readonly DispatcherTimer statusNoticeTimer = new DispatcherTimer();
+        string statusNotice;
+        int statusNoticeToken;
         readonly int taskbarCreated = Desktop.RegisterWindowMessage("TaskbarCreated");
         readonly bool backgroundLaunch;
         FullscreenMonitor fullscreenMonitor;
@@ -123,6 +127,7 @@ namespace Luminous
             On("Import", Import);
             On("ImportFolder", ImportFolder);
             On("Apply", ApplyWallpaper);
+            On("LockScreen", OpenLockScreenMenu);
             On("Save", Save);
             On("Reset", () => Select(selected));
             On("Delete", Delete);
@@ -187,6 +192,11 @@ namespace Luminous
             IsVisibleChanged += (o, e) => Refresh();
             reconnect.Interval = TimeSpan.FromSeconds(2);
             reconnect.Tick += (o, e) => Reconnect();
+            statusNoticeTimer.Tick += (o, e) => {
+                statusNoticeTimer.Stop();
+                statusNotice = null;
+                Refresh();
+            };
             visibilityWatch.Interval = TimeSpan.FromMilliseconds(650);
             visibilityWatch.Tick += (o, e) => {
                 bool covered = WindowTheme.IsCoveredByForeground(this);
@@ -228,12 +238,19 @@ namespace Luminous
             bool attached = desktop.Attached && store.Active != null;
             bool running = attached && !store.Paused;
             string status = !attached ? "未应用" : store.Paused ? "已暂停" : "运行中";
+            string lockName = LockScreenManager.Shared.CurrentName;
+            bool canSetDesktopLock = store.Active != null;
+            bool canRestoreLock = LockScreenManager.Shared.CanRestore;
             TrayMenu menu = null;
             menu = new TrayMenu(running, store.Paused, attached, status,
+                lockName, canSetDesktopLock, canRestoreLock,
                 () => Run(Reveal),
                 () => Run(OpenSettings),
                 () => Run(Toggle),
                 () => Run(Stop),
+                () => Run(SetActiveDesktopAsLockScreen),
+                () => Run(PickImageForLockScreen),
+                () => Run(RestoreOriginalLockScreen),
                 () => { exiting = true; Close(); });
             trayMenu = menu;
             menu.Closed += (o, e) => { if (ReferenceEquals(trayMenu, menu)) trayMenu = null; };
@@ -776,12 +793,173 @@ namespace Luminous
 
         void ApplyWallpaper()
         {
+            ApplyCore(store.Settings.SyncLockScreenOnApply);
+        }
+
+        void ApplyCore(bool syncLock)
+        {
             var previous = store.Active;
             bool paused = store.Paused;
+            Scene applied = draft.Copy();
             store.Paused = false;
-            try { Mount(draft.Copy()); }
+            try { Mount(applied); }
             catch { store.Paused = paused; throw; }
             if (previous != null) store.DiscardUnused(previous.FileName);
+            if (syncLock)
+                ApplySceneToLockScreenAsync(applied, true, true, true, "桌面与锁屏已同步");
+        }
+
+        void FlashStatus(string text, double seconds)
+        {
+            statusNoticeToken++;
+            statusNotice = text;
+            statusNoticeTimer.Stop();
+            Refresh();
+            if (seconds > 0)
+            {
+                statusNoticeTimer.Interval = TimeSpan.FromSeconds(seconds);
+                statusNoticeTimer.Start();
+            }
+        }
+
+        bool IsMatchingActive(Scene scene)
+        {
+            if (scene == null || store.Active == null) return false;
+            return string.Equals(store.Active.FileName, scene.FileName, StringComparison.OrdinalIgnoreCase)
+                && store.Active.VivifiedPhoto == scene.VivifiedPhoto
+                && store.Active.PropsEqual(scene);
+        }
+
+        void ReportError(Exception ex)
+        {
+            Diag.Log("lockscreen", "Error: " + ex);
+            string msg = ex.GetBaseException().Message;
+            if (IsVisible && WindowState != WindowState.Minimized)
+                MessageBox.Show(this, msg, "Luminous", MessageBoxButton.OK, MessageBoxImage.Warning);
+            else
+                MessageBox.Show(msg, "Luminous", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        async void ApplySceneToLockScreenAsync(Scene scene, bool matchLiveDesktop, bool matchPreview,
+            bool silent, string prefix)
+        {
+            if (scene == null) return;
+            FlashStatus(silent ? "正在同步高清锁屏壁纸…" : "正在生成高清锁屏壁纸…", 0);
+            Wallpaper liveView = matchLiveDesktop ? desktop.PrimaryView : null;
+            Wallpaper previewView = matchPreview ? preview : null;
+            try
+            {
+                string title = await LockScreenManager.Shared.ApplySceneAsync(scene.Copy(), liveView, previewView);
+                if (exiting || title == null) return;
+                FlashStatus(prefix + "  ·  " + title, 3.5);
+            }
+            catch (Exception ex)
+            {
+                if (exiting) return;
+                statusNotice = null;
+                statusNoticeTimer.Stop();
+                Refresh();
+                if (!silent) ReportError(ex);
+            }
+        }
+
+        void OpenLockScreenMenu()
+        {
+            if (lockScreenMenu != null)
+            {
+                CloseLockScreenMenu();
+                return;
+            }
+            var anchor = Get<Button>("LockScreen");
+            LockScreenMenu menu = null;
+            menu = new LockScreenMenu(this,
+                LockScreenManager.Shared.CurrentName,
+                LockScreenManager.Shared.CanRestore,
+                () => Run(SetDraftAsLockScreen),
+                () => Run(PickImageForLockScreen),
+                () => Run(ApplyToDesktopAndLockScreen),
+                () => Run(RestoreOriginalLockScreen));
+            lockScreenMenu = menu;
+            menu.Closed += (o, e) => { if (ReferenceEquals(lockScreenMenu, menu)) lockScreenMenu = null; };
+            try { menu.ShowAbove(anchor); }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(lockScreenMenu, menu)) lockScreenMenu = null;
+                try { menu.Close(); } catch (Exception) { }
+                Diag.Log("lockscreen", "LockScreenMenu failed: " + ex);
+            }
+        }
+
+        void CloseLockScreenMenu()
+        {
+            LockScreenMenu menu = lockScreenMenu;
+            lockScreenMenu = null;
+            if (menu == null) return;
+            try { menu.Close(); } catch (Exception) { }
+        }
+
+        void SetDraftAsLockScreen()
+        {
+            ApplySceneToLockScreenAsync(draft, IsMatchingActive(draft), true, false, "已更新锁屏");
+        }
+
+        void SetActiveDesktopAsLockScreen()
+        {
+            if (store.Active == null) return;
+            ApplySceneToLockScreenAsync(store.Active, true, IsMatchingActive(draft), false, "已更新锁屏");
+        }
+
+        void ApplyToDesktopAndLockScreen()
+        {
+            ApplyCore(false);
+            if (store.Active == null) return;
+            ApplySceneToLockScreenAsync(store.Active, true, true, false, "桌面与锁屏已更新");
+        }
+
+        async void PickImageForLockScreen()
+        {
+            var picker = new OpenFileDialog {
+                Title = "选择任意高清图片作为 Windows 锁屏壁纸（不影响 Luminous 动态桌面）",
+                Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp;*.heic;*.heif|所有文件|*.*"
+            };
+            bool? ok = (IsVisible && WindowState != WindowState.Minimized)
+                ? picker.ShowDialog(this)
+                : picker.ShowDialog();
+            if (ok != true) return;
+            FlashStatus("正在更新锁屏壁纸…", 0);
+            try
+            {
+                string label = await LockScreenManager.Shared.ApplyImageFileAsync(picker.FileName, null);
+                if (exiting || label == null) return;
+                FlashStatus("已更新锁屏  ·  " + label, 3.5);
+            }
+            catch (Exception ex)
+            {
+                if (exiting) return;
+                statusNotice = null;
+                statusNoticeTimer.Stop();
+                Refresh();
+                ReportError(ex);
+            }
+        }
+
+        async void RestoreOriginalLockScreen()
+        {
+            FlashStatus("正在还原原系统锁屏…", 0);
+            try
+            {
+                await LockScreenManager.Shared.RestoreOriginalAsync();
+                if (exiting) return;
+                FlashStatus("已还原原系统锁屏", 3.5);
+            }
+            catch (Exception ex)
+            {
+                if (exiting) return;
+                statusNotice = null;
+                statusNoticeTimer.Stop();
+                Refresh();
+                ReportError(ex);
+            }
         }
 
         void Stop()
@@ -818,8 +996,9 @@ namespace Luminous
             button.IsEnabled = desktop.Attached;
             button.Content = store.Paused ? "继续播放" : "暂停播放";
             string mode = store.Paused ? "已暂停" : focusPause ? "专注暂停" : suspended ? "节能暂停" : "桌面";
-            Get<TextBlock>("Status").Text = store.Active == null ? "当前使用系统壁纸"
+            string fallbackStatus = store.Active == null ? "当前使用系统壁纸"
                 : desktop.Attached ? mode + "  ·  " + store.Active.Name : "桌面未连接，请重新应用";
+            Get<TextBlock>("Status").Text = statusNotice ?? fallbackStatus;
 
             bool desktopRunning = desktop.Attached && !(suspended || focusPause || store.Paused)
                 && store.Active != null && store.Active.Dynamic;
@@ -881,6 +1060,8 @@ namespace Luminous
         {
             reconnect.Stop();
             visibilityWatch.Stop();
+            statusNoticeTimer.Stop();
+            LockScreenManager.Shared.CancelActive();
             if (audioEngine != null) audioEngine.Dispose();
             if (mediaEngine != null) mediaEngine.Dispose();
             if (fullscreenMonitor != null) fullscreenMonitor.Dispose();
@@ -891,6 +1072,7 @@ namespace Luminous
             retiring.Clear();
             desktop.Dispose();
             preview.Dispose();
+            CloseLockScreenMenu();
             CloseTrayMenu();
             tray.Dispose();
             base.OnClosed(e);

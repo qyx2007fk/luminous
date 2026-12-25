@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -25,6 +26,8 @@ namespace Luminous
 
         readonly string file;
         readonly int pageMode; // 0 = scene, 1 = video, 2 = photo
+        readonly bool immediateShow;
+        readonly double? initialSeekSeconds;
         readonly CenterFillImage still = new CenterFillImage();
         WebView2CompositionControl browser;
         bool paused, disposed, ready;
@@ -35,26 +38,38 @@ namespace Luminous
         MediaTelemetry lastMedia = MediaTelemetry.Empty;
         int generation;
         public Action<SceneSchema> OnSchema;
+        public Action OnReady;
+        public bool IsReadyForSnapshot { get { return ready && !disposed && browser != null && browser.CoreWebView2 != null; } }
 
         public LocalPage(string name, int mode)
+            : this(name, mode, false, null)
+        {
+        }
+
+        public LocalPage(string name, int mode, bool immediateShow, double? initialSeekSeconds)
         {
             file = name;
             pageMode = mode;
+            this.immediateShow = immediateShow;
+            this.initialSeekSeconds = initialSeekSeconds;
             IsHitTestVisible = false;
-            if (Images.Builtins.Exists(item => item.FileName == file))
+            if (!immediateShow)
             {
-                try { still.Source = Images.Resource("t" + Path.GetFileNameWithoutExtension(file) + ".jpg", 1280); }
-                catch (Exception) { }
-            }
-            else if (pageMode == 2 && Store.IsLocal(file))
-            {
-                try
+                if (Images.Builtins.Exists(item => item.FileName == file))
                 {
-                    using (var f = File.OpenRead(Path.Combine(Store.Folder, file))) still.Source = Images.Decode(f, 1280);
+                    try { still.Source = Images.Resource("t" + Path.GetFileNameWithoutExtension(file) + ".jpg", 1280); }
+                    catch (Exception) { }
                 }
-                catch (Exception) { }
+                else if (pageMode == 2 && Store.IsLocal(file))
+                {
+                    try
+                    {
+                        using (var f = File.OpenRead(Path.Combine(Store.Folder, file))) still.Source = Images.Decode(f, 1280);
+                    }
+                    catch (Exception) { }
+                }
+                Children.Add(still);
             }
-            Children.Add(still);
             Loaded += (o, e) => Start();
         }
 
@@ -67,19 +82,21 @@ namespace Luminous
                 var ver = Assembly.GetExecutingAssembly().GetName().Version;
                 string tag = ver == null ? "3.0" : (ver.Major + "." + ver.Minor + "." + ver.Build);
                 string root = Path.Combine(Store.Folder, "Runtime", "v" + tag);
-                hostRuntimeDir = Path.Combine(root, "Host");
-                builtinRuntimeDir = Path.Combine(root, "Builtins");
-                Directory.CreateDirectory(hostRuntimeDir);
-                Directory.CreateDirectory(builtinRuntimeDir);
+                string hostDir = Path.Combine(root, "Host");
+                string builtinDir = Path.Combine(root, "Builtins");
+                Directory.CreateDirectory(hostDir);
+                Directory.CreateDirectory(builtinDir);
 
-                ExtractResource("frame.html", Path.Combine(hostRuntimeDir, "frame.html"));
-                ExtractResource("video.html", Path.Combine(hostRuntimeDir, "video.html"));
-                ExtractResource("photo.html", Path.Combine(hostRuntimeDir, "photo.html"));
+                ExtractResource("frame.html", Path.Combine(hostDir, "frame.html"));
+                ExtractResource("video.html", Path.Combine(hostDir, "video.html"));
+                ExtractResource("photo.html", Path.Combine(hostDir, "photo.html"));
                 foreach (var item in Images.Builtins)
                 {
                     if (item.Web)
-                        ExtractResource(item.FileName, Path.Combine(builtinRuntimeDir, item.FileName));
+                        ExtractResource(item.FileName, Path.Combine(builtinDir, item.FileName));
                 }
+                hostRuntimeDir = hostDir;
+                builtinRuntimeDir = builtinDir;
             }
         }
 
@@ -248,8 +265,11 @@ namespace Luminous
                 };
                 browser = web;
                 ready = false;
-                still.BeginAnimation(OpacityProperty, null);
-                still.Opacity = 1;
+                if (!immediateShow)
+                {
+                    still.BeginAnimation(OpacityProperty, null);
+                    still.Opacity = 1;
+                }
                 Children.Insert(0, web);
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 if (web != browser) return;
@@ -359,12 +379,21 @@ namespace Luminous
                         ready = true;
                         PushConfig();
                         PushProps();
-                        if (lastMedia != null && !string.IsNullOrEmpty(lastMedia.Title))
+                        if (pageMode == 1 && initialSeekSeconds.HasValue && initialSeekSeconds.Value > 0)
+                        {
+                            string seekJs = string.Format(CultureInfo.InvariantCulture, "if(typeof luminousSeek==='function')luminousSeek({0:0.###});", initialSeekSeconds.Value);
+                            try { await core.ExecuteScriptAsync(seekJs); } catch (Exception) { }
+                        }
+                        if (!immediateShow && lastMedia != null && !string.IsNullOrEmpty(lastMedia.Title))
                             try { var _ = core.ExecuteScriptAsync("luminousMedia(" + lastMedia.ToJson() + ")"); } catch (Exception) { }
                         ApplyPauseToWeb();
-                        await Task.Delay(140);
-                        if (web != browser || disposed || paused) return;
-                        still.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260)));
+                        if (OnReady != null) OnReady();
+                        if (!immediateShow)
+                        {
+                            await Task.Delay(140);
+                            if (web != browser || disposed || paused) return;
+                            still.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260)));
+                        }
                     }
                     catch (Exception ex) { Diag.Log("page", "NavigationCompleted handler failed: " + ex); if (web == browser) Failure(ex); }
                 };
@@ -393,6 +422,104 @@ namespace Luminous
             web.Dispose();
         }
 
+        public async Task<double?> QueryVideoCurrentTimeAsync()
+        {
+            var web = browser;
+            if (pageMode != 1 || !IsReadyForSnapshot || web == null || web.CoreWebView2 == null) return null;
+            try
+            {
+                string raw = await web.CoreWebView2.ExecuteScriptAsync(
+                    "(function(){var v=document.getElementById('v');return (v&&isFinite(v.currentTime))?v.currentTime:-1;})()");
+                double sec;
+                if (double.TryParse((raw ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out sec) && sec >= 0)
+                    return sec;
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        public async Task<bool> WaitForVideoFrameAsync(int timeoutMs)
+        {
+            var web = browser;
+            if (pageMode != 1 || !IsReadyForSnapshot || web == null || web.CoreWebView2 == null) return false;
+            var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(200, timeoutMs));
+            while (DateTime.UtcNow < deadline)
+            {
+                if (disposed || web != browser || web.CoreWebView2 == null) return false;
+                try
+                {
+                    string raw = await web.CoreWebView2.ExecuteScriptAsync(
+                        "(function(){var v=document.getElementById('v');return !!(v&&v.readyState>=2&&v.videoWidth>0&&!v.seeking);})()");
+                    if (string.Equals((raw ?? "").Trim(), "true", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch (Exception) { return false; }
+                await Task.Delay(90);
+            }
+            return false;
+        }
+
+        public async Task<BitmapSource> CaptureSnapshotAsync(bool hideTransientOverlays)
+        {
+            var web = browser;
+            if (!IsReadyForSnapshot || web == null || web.CoreWebView2 == null) return null;
+            var core = web.CoreWebView2;
+            bool overlaysHidden = false;
+            try
+            {
+                if (hideTransientOverlays)
+                {
+                    await core.ExecuteScriptAsync(
+                        "(function(){" +
+                        "window.__luminousSnapHideClock=true;" +
+                        "['clock','music'].forEach(function(id){" +
+                        "var el=document.getElementById(id);" +
+                        "if(el){el.dataset.lumSnapVis=el.style.visibility||'';el.style.visibility='hidden';}" +
+                        "});" +
+                        "})();");
+                    overlaysHidden = true;
+                    await Task.Delay(65);
+                }
+                if (disposed || web != browser || web.CoreWebView2 == null) return null;
+                using (var ms = new MemoryStream())
+                {
+                    await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+                    if (ms.Length <= 0) return null;
+                    ms.Position = 0;
+                    var img = new BitmapImage();
+                    img.BeginInit();
+                    img.CacheOption = BitmapCacheOption.OnLoad;
+                    img.StreamSource = ms;
+                    img.EndInit();
+                    img.Freeze();
+                    return img;
+                }
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("page", "CaptureSnapshotAsync failed file=" + file + ": " + ex.Message);
+                return null;
+            }
+            finally
+            {
+                if (overlaysHidden && !disposed && web == browser && web.CoreWebView2 != null)
+                {
+                    try
+                    {
+                        var _ = core.ExecuteScriptAsync(
+                            "(function(){" +
+                            "window.__luminousSnapHideClock=false;" +
+                            "['clock','music'].forEach(function(id){" +
+                            "var el=document.getElementById(id);" +
+                            "if(el&&el.dataset.lumSnapVis!==undefined){el.style.visibility=el.dataset.lumSnapVis;delete el.dataset.lumSnapVis;}" +
+                            "});" +
+                            "})();");
+                    }
+                    catch (Exception) { }
+                }
+            }
+        }
+
         public void Pause(bool value)
         {
             if (value == paused || disposed) return;
@@ -400,7 +527,7 @@ namespace Luminous
             generation++;
             if (browser == null && !paused) { Start(); return; }
             ApplyPauseToWeb();
-            if (!paused && ready && still.Opacity > 0.01)
+            if (!immediateShow && !paused && ready && still.Opacity > 0.01)
                 still.BeginAnimation(OpacityProperty, new DoubleAnimation(still.Opacity, 0, TimeSpan.FromMilliseconds(240)));
         }
 

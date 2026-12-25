@@ -18,6 +18,7 @@ namespace Luminous
         public bool PauseOnLowPower = true;
         public bool PausePreviewHidden = true;
         public bool RestoreOnLaunch = true;
+        public bool SyncLockScreenOnApply = false;
         public bool LaunchAtLogin = false;
 
         public static readonly int[] FpsChoices = { 30, 60, 120 };
@@ -84,6 +85,7 @@ namespace Luminous
         CheckBox lowPowerBox;
         CheckBox previewBox;
         CheckBox restoreBox;
+        CheckBox syncLockBox;
         CheckBox launchBox;
         bool syncing;
 
@@ -97,6 +99,7 @@ namespace Luminous
             Icon = owner != null ? owner.Icon : null;
             Title = "Luminous · 设置";
             Width = 560;
+            MaxHeight = Math.Max(520, SystemParameters.WorkArea.Height - 40);
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = !hasVisibleOwner;
@@ -256,6 +259,9 @@ namespace Luminous
             restoreBox = MakeToggle(power,
                 "启动时自动恢复上次应用的桌面壁纸",
                 "重新打开 Luminous 时自动接管桌面播放；取消勾选后仅打开主界面。", 8);
+            syncLockBox = MakeToggle(power,
+                "应用桌面壁纸时自动同步锁屏壁纸",
+                "切换桌面壁纸时自动截取高清静帧设为系统锁屏；关闭后桌面与锁屏可完全独立设置。", 8);
             launchBox = MakeToggle(power,
                 "开机登录时在后台自动启动 Luminous",
                 "登录 Windows 后静默在系统托盘启动并接管桌面壁纸，不弹出主编辑窗口。", 8);
@@ -270,8 +276,8 @@ namespace Luminous
                 Foreground = Mint
             });
             guide.Children.Add(Note(
-                "• 所有设置即时生效并自动保存。推荐搭配：插电「60 FPS + 极清」，离电「30 FPS + 省电」。\n" +
-                "• 完全本地离线运行，支持导入 4K60 视频（MP4/MOV/WebM）、单文件 HTML、多文件 Web 场景包（ZIP）与图片。",
+                "• 独立锁屏支持：通过 Windows 系统锁屏接口独立设置高清锁屏壁纸，与 Luminous 动态桌面互不干扰；首次修改前自动备份原锁屏，可随时一键还原。\n" +
+                "• 完全本地离线运行，支持导入 4K60 视频（MP4/MOV/WebM）、单文件 HTML、多文件 Web 场景包（ZIP/目录）与图片。",
                 0, 6));
             root.Children.Add(Card(guide, 12));
 
@@ -292,7 +298,11 @@ namespace Luminous
             footer.Children.Add(done);
             root.Children.Add(footer);
 
-            Content = root;
+            Content = new ScrollViewer {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = root
+            };
         }
 
         void SyncUI()
@@ -317,6 +327,7 @@ namespace Luminous
             lowPowerBox.IsChecked = prefs.PauseOnLowPower;
             previewBox.IsChecked = prefs.PausePreviewHidden;
             restoreBox.IsChecked = prefs.RestoreOnLaunch;
+            syncLockBox.IsChecked = prefs.SyncLockScreenOnApply;
             launchBox.IsChecked = prefs.LaunchAtLogin;
             syncing = false;
         }
@@ -329,6 +340,7 @@ namespace Luminous
             prefs.PauseOnLowPower = lowPowerBox.IsChecked == true;
             prefs.PausePreviewHidden = previewBox.IsChecked == true;
             prefs.RestoreOnLaunch = restoreBox.IsChecked == true;
+            prefs.SyncLockScreenOnApply = syncLockBox.IsChecked == true;
             prefs.LaunchAtLogin = launchBox.IsChecked == true;
             Emit();
         }

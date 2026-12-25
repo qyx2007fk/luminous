@@ -71,6 +71,7 @@ const MOOD_FILTERS = [
 let currentProps = {};
 let currentPaused = false;
 let currentSpeed = 1;
+let pendingSeek = -1;
 let currentMedia = { title: '', artist: '', album: '', playing: false, accent: '#75e8cc' };
 let clockTimer = 0;
 let eqIdleTimer = 0;
@@ -166,8 +167,27 @@ function luminousProps(input) {
   applyOverlayProps();
 }
 
+function applyPendingSeek() {
+  if (pendingSeek < 0 || video.readyState < 1) return;
+  try {
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    const target = dur > 0 ? Math.max(0, Math.min(dur - 0.05, pendingSeek)) : Math.max(0, pendingSeek);
+    video.currentTime = target;
+    pendingSeek = -1;
+  } catch (_) {}
+}
+video.addEventListener('loadedmetadata', applyPendingSeek);
+
+function luminousSeek(seconds) {
+  const s = Number(seconds);
+  if (!Number.isFinite(s) || s < 0) return;
+  pendingSeek = s;
+  applyPendingSeek();
+}
+
 function luminousAudio(level, bass, mid, high, beat, active, bands) {
-  if (active && Array.isArray(bands) && bands.length >= 8) {
+  if (active && !currentPaused && musicEl.classList.contains('show')
+      && Array.isArray(bands) && bands.length >= 8) {
     lastAudioTime = performance.now();
     const step = Math.floor(bands.length / eqBars.length);
     for (let i = 0; i < eqBars.length; i++) {
@@ -207,4 +227,17 @@ function luminousPause(paused) {
 }
 
 function luminousPointer() {}
+
+function onNativeMessage(e) {
+  const d = e && e.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'luminous:audio') {
+    luminousAudio(d.level, d.bass, d.mid, d.high, d.beat, d.active, d.bands);
+  }
+}
+try {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', onNativeMessage);
+  }
+} catch (_) {}
 </script>
