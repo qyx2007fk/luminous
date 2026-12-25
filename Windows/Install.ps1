@@ -361,7 +361,7 @@ $xaml = @"
             <StackPanel>
                 <TextBlock Text="版本亮点" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,0,0,6"/>
                 <TextBlock TextWrapping="Wrap" Foreground="#DCE3EE" LineHeight="20" FontSize="12.5"
-                           Text="• v3.3 独立锁屏壁纸支持：可将任意内置 WebGL/2.5D 动态场景、4K 视频当前帧、静态照片或本地图片一键设为 Windows 锁屏，自动隐藏冻结时钟/音乐胶囊，首次修改前自动备份原锁屏（含 Windows 聚焦）并支持随时一键还原&#x0a;• 12 套精选动态壁纸：9 套电影级 GPU 旗舰（含零循环 RK4 广义相对论黑洞视界与冰湖体积极光）+ 3 套高美学「摸鱼小游戏」（像素萌宠/禅堂木鱼/云端筑塔）&#x0a;• 实时 WASAPI 音频频谱 + 灵动音乐胶囊 + 静态照片一键 2.5D 活体画境 + 零拷贝离线引擎支持 4K60 视频与 Web 场景包，全屏游戏自动 0 占用暂停，兼容 Win10 / Win11 26H2"/>
+                           Text="• v3.3 独立锁屏壁纸支持：可将任意内置 WebGL/2.5D 动态场景、4K 视频当前帧、静态照片或本地图片一键设为 Windows 锁屏，自动隐藏冻结时钟/音乐胶囊，首次修改前自动备份原锁屏（含 Windows 聚焦）并支持随时一键还原&#x0a;• 扩充至 14 套精选动态壁纸：11 套电影级视听旗舰（新增深海荧光水母与霓虹赛博雨巷，升级声浪深空星环，含零循环 RK4 黑洞与冰湖极光）+ 3 套高美学「摸鱼小游戏」（像素萌宠/禅堂木鱼/云端筑塔）&#x0a;• 实时 WASAPI 音频频谱 + 灵动音乐胶囊 + 静态照片一键 2.5D 活体画境 + 零拷贝离线引擎支持 4K60 视频与 Web 场景包，全屏游戏自动 0 占用暂停，兼容 Win10 / Win11 26H2"/>
             </StackPanel>
         </Border>
 
