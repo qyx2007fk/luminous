@@ -47,7 +47,7 @@ namespace Luminous
             return true;
         }
 
-        static TrayPalette Light()
+        public static TrayPalette Light()
         {
             return new TrayPalette
             {
@@ -70,7 +70,7 @@ namespace Luminous
             };
         }
 
-        static TrayPalette Dark()
+        public static TrayPalette Dark()
         {
             return new TrayPalette
             {
@@ -135,10 +135,16 @@ namespace Luminous
         readonly bool paused;
         readonly bool canToggle;
         readonly string statusText;
+        readonly string lockScreenName;
+        readonly bool canSetDesktopLock;
+        readonly bool canRestoreLock;
         readonly Action openAction;
         readonly Action settingsAction;
         readonly Action toggleAction;
         readonly Action restoreAction;
+        readonly Action setDesktopLockAction;
+        readonly Action pickLockImageAction;
+        readonly Action restoreLockAction;
         readonly Action exitAction;
         readonly DispatcherTimer dismissTimer = new DispatcherTimer {
             Interval = TimeSpan.FromMilliseconds(220)
@@ -146,16 +152,24 @@ namespace Luminous
         bool dismissReady, actionTaken;
 
         public TrayMenu(bool running, bool paused, bool canToggle, string statusText,
-            Action open, Action settings, Action toggle, Action restore, Action exit)
+            string lockScreenName, bool canSetDesktopLock, bool canRestoreLock,
+            Action open, Action settings, Action toggle, Action restore,
+            Action setDesktopLock, Action pickLockImage, Action restoreLock, Action exit)
         {
             this.running = running;
             this.paused = paused;
             this.canToggle = canToggle;
             this.statusText = statusText ?? "";
+            this.lockScreenName = lockScreenName;
+            this.canSetDesktopLock = canSetDesktopLock;
+            this.canRestoreLock = canRestoreLock;
             openAction = open;
             settingsAction = settings;
             toggleAction = toggle;
             restoreAction = restore;
+            setDesktopLockAction = setDesktopLock;
+            pickLockImageAction = pickLockImage;
+            restoreLockAction = restoreLock;
             exitAction = exit;
 
             Title = "Luminous 菜单";
@@ -244,14 +258,22 @@ namespace Luminous
 
             Style itemStyle = BuildItemStyle(hover, pressed, accent);
             Style dangerStyle = BuildItemStyle(dangerHover, dangerPressed, danger);
-            stack.Children.Add(BuildItem("打开主界面", "home", openAction, itemStyle, text, icon, false, true));
-            stack.Children.Add(BuildItem("设置", "settings", settingsAction, itemStyle, text, icon, false, false));
+            stack.Children.Add(BuildItem("打开主界面", "home", openAction, itemStyle, text, icon, false, true, null));
+            stack.Children.Add(BuildItem("设置", "settings", settingsAction, itemStyle, text, icon, false, false, null));
             stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
             stack.Children.Add(BuildItem(paused ? "继续播放" : "暂停播放",
-                paused ? "play" : "pause", toggleAction, itemStyle, text, icon, !canToggle, false));
-            stack.Children.Add(BuildItem("恢复系统桌面", "desktop", restoreAction, itemStyle, text, icon, false, false));
+                paused ? "play" : "pause", toggleAction, itemStyle, text, icon, !canToggle, false,
+                !canToggle ? "当前没有应用到桌面的壁纸" : null));
+            stack.Children.Add(BuildItem("恢复系统桌面", "desktop", restoreAction, itemStyle, text, icon, false, false, null));
             stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
-            stack.Children.Add(BuildItem("退出 Luminous", "exit", exitAction, dangerStyle, danger, danger, false, false));
+            stack.Children.Add(BuildSectionLabel("锁屏壁纸 · " + (string.IsNullOrEmpty(lockScreenName) ? "系统默认" : lockScreenName), muted));
+            stack.Children.Add(BuildItem("将当前桌面设为锁屏", "lock", setDesktopLockAction, itemStyle, text, icon,
+                !canSetDesktopLock, false, !canSetDesktopLock ? "当前没有应用到桌面的壁纸" : null));
+            stack.Children.Add(BuildItem("从本地选图设为锁屏…", "image", pickLockImageAction, itemStyle, text, icon, false, false, null));
+            stack.Children.Add(BuildItem("还原原系统锁屏", "restore", restoreLockAction, itemStyle, text, icon,
+                !canRestoreLock, false, !canRestoreLock ? "尚未修改过系统锁屏" : null));
+            stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
+            stack.Children.Add(BuildItem("退出 Luminous", "exit", exitAction, dangerStyle, danger, danger, false, false, null));
         }
 
         static SolidColorBrush Brush(Color color)
@@ -325,7 +347,7 @@ namespace Luminous
             return grid;
         }
 
-        static Border BuildDivider(Brush brush, Thickness margin)
+        internal static Border BuildDivider(Brush brush, Thickness margin)
         {
             return new Border {
                 Height = 1,
@@ -335,7 +357,19 @@ namespace Luminous
             };
         }
 
-        Style BuildItemStyle(Brush hover, Brush pressed, Brush focus)
+        internal static TextBlock BuildSectionLabel(string text, Brush muted)
+        {
+            return new TextBlock {
+                Text = text,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = muted,
+                Margin = new Thickness(10, 3, 10, 4),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+        }
+
+        internal static Style BuildItemStyle(Brush hover, Brush pressed, Brush focus)
         {
             var style = new Style(typeof(Button));
             style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
@@ -401,12 +435,12 @@ namespace Luminous
         }
 
         Button BuildItem(string label, string glyph, Action action, Style style, Brush foreground, Brush iconBrush,
-            bool disabled, bool bold)
+            bool disabled, bool bold, string disabledTip)
         {
             var button = new Button {
                 Style = style,
                 IsEnabled = !disabled,
-                ToolTip = disabled ? "当前没有应用到桌面的壁纸" : null
+                ToolTip = disabled ? disabledTip : null
             };
 
             var row = new Grid();
@@ -428,7 +462,7 @@ namespace Luminous
             return button;
         }
 
-        static FrameworkElement BuildIcon(string glyph, Brush brush)
+        internal static FrameworkElement BuildIcon(string glyph, Brush brush)
         {
             var path = new Path {
                 Width = 16,
@@ -466,6 +500,22 @@ namespace Luminous
                     break;
                 case "desktop":
                     path.Data = Geometry.Parse("M3,4 L17,4 L17,14 L3,14 Z M8,18 L12,18 M10,14 L10,18");
+                    path.Stroke = brush;
+                    break;
+                case "lock":
+                    path.Data = Geometry.Parse("M5,9 L15,9 L15,17 L5,17 Z M7,9 L7,6.5 C7,4.6 8.3,3.2 10,3.2 C11.7,3.2 13,4.6 13,6.5 L13,9");
+                    path.Stroke = brush;
+                    break;
+                case "image":
+                    path.Data = Geometry.Parse("M3,4 L17,4 L17,16 L3,16 Z M4,14 L8.5,9.5 L11.5,12.5 L14,10 L16.5,13");
+                    path.Stroke = brush;
+                    break;
+                case "sync":
+                    path.Data = Geometry.Parse("M3,6 L13,6 L13,13 L3,13 Z M7,13 L7,16 L17,16 L17,9 L13,9");
+                    path.Stroke = brush;
+                    break;
+                case "restore":
+                    path.Data = Geometry.Parse("M5,7 L3,10 L6.5,11 M3.5,10 C4.5,6.2 7.8,4 11.4,4.4 C15,4.9 17.4,8.2 16.9,11.8 C16.4,15.2 13.3,17.5 9.8,17.1");
                     path.Stroke = brush;
                     break;
                 default:
@@ -536,6 +586,237 @@ namespace Luminous
 
             SetWindowPos(hwnd, new IntPtr(-1), x, y, width, height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            BeginAnimation(OpacityProperty, fade);
+            Activate();
+            Focus();
+            dismissReady = true;
+        }
+    }
+
+    // Dark-themed popup menu anchored above the Editor's "锁屏壁纸 ▾" button,
+    // matching macOS v3.3's bottom-bar lock screen menu actions 1:1.
+    sealed class LockScreenMenu : Window
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct POINT { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MONITORINFO
+        {
+            public uint cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr window, out RECT rect);
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y,
+            int width, int height, uint flags);
+
+        const uint MONITOR_DEFAULTTONEAREST = 2;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_SHOWWINDOW = 0x0040;
+
+        readonly DispatcherTimer dismissTimer = new DispatcherTimer {
+            Interval = TimeSpan.FromMilliseconds(180)
+        };
+        bool dismissReady, actionTaken;
+
+        public LockScreenMenu(Window owner, string currentName, bool canRestore,
+            Action setDraft, Action pickImage, Action applyBoth, Action restoreOriginal)
+        {
+            if (owner != null && owner.IsVisible) Owner = owner;
+            Title = "锁屏壁纸";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = false;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = -10000;
+            Top = -10000;
+            Opacity = 0;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            FontFamily = new FontFamily("Microsoft YaHei UI");
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
+
+            dismissTimer.Tick += (o, e) => {
+                dismissTimer.Stop();
+                if (!IsActive) Close();
+            };
+            Deactivated += (o, e) => {
+                if (!dismissReady || actionTaken) return;
+                dismissTimer.Stop();
+                dismissTimer.Start();
+            };
+            Activated += (o, e) => dismissTimer.Stop();
+            PreviewKeyDown += (o, e) => {
+                if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            };
+
+            BuildContent(currentName, canRestore, setDraft, pickImage, applyBoth, restoreOriginal);
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            dismissTimer.Stop();
+            base.OnClosed(e);
+        }
+
+        void BuildContent(string currentName, bool canRestore,
+            Action setDraft, Action pickImage, Action applyBoth, Action restoreOriginal)
+        {
+            TrayPalette p = TrayPalette.Dark();
+            SolidColorBrush surface = new SolidColorBrush(p.Surface);
+            SolidColorBrush border = new SolidColorBrush(p.Border);
+            SolidColorBrush divider = new SolidColorBrush(p.Divider);
+            SolidColorBrush text = new SolidColorBrush(p.Text);
+            SolidColorBrush muted = new SolidColorBrush(p.Muted);
+            SolidColorBrush icon = new SolidColorBrush(p.Icon);
+            SolidColorBrush hover = new SolidColorBrush(p.Hover);
+            SolidColorBrush pressed = new SolidColorBrush(p.Pressed);
+            SolidColorBrush accent = new SolidColorBrush(p.Accent);
+
+            var shadow = new DropShadowEffect {
+                Color = p.Shadow,
+                ShadowDepth = 4,
+                Direction = 270,
+                BlurRadius = 20,
+                Opacity = p.ShadowOpacity,
+                RenderingBias = RenderingBias.Performance
+            };
+            var frame = new Border {
+                Width = 232,
+                CornerRadius = new CornerRadius(12),
+                Background = surface,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1),
+                Effect = shadow,
+                SnapsToDevicePixels = true
+            };
+            var stack = new StackPanel { Margin = new Thickness(6) };
+            frame.Child = stack;
+
+            var root = new Grid { Margin = new Thickness(18) };
+            root.Children.Add(frame);
+            Content = root;
+
+            string statusLabel = string.IsNullOrEmpty(currentName)
+                ? "当前锁屏：系统默认"
+                : "当前锁屏：" + currentName;
+            stack.Children.Add(TrayMenu.BuildSectionLabel(statusLabel, muted));
+            stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 2, 6, 4)));
+
+            Style itemStyle = TrayMenu.BuildItemStyle(hover, pressed, accent);
+            stack.Children.Add(MakeItem("将当前壁纸设为锁屏", "lock", setDraft, itemStyle, text, icon, false, null));
+            stack.Children.Add(MakeItem("从本地选图设为锁屏…", "image", pickImage, itemStyle, text, icon, false, null));
+            stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 4, 6, 4)));
+            stack.Children.Add(MakeItem("同时应用到桌面与锁屏", "sync", applyBoth, itemStyle, accent, accent, false, null));
+            stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 4, 6, 4)));
+            stack.Children.Add(MakeItem("还原原系统锁屏", "restore", restoreOriginal, itemStyle, text, icon, !canRestore,
+                !canRestore ? "尚未修改过系统锁屏" : null));
+        }
+
+        Button MakeItem(string label, string glyph, Action action, Style style, Brush foreground, Brush iconBrush,
+            bool disabled, string disabledTip)
+        {
+            var button = new Button {
+                Style = style,
+                IsEnabled = !disabled,
+                ToolTip = disabled ? disabledTip : null
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(TrayMenu.BuildIcon(glyph, iconBrush));
+            var caption = new TextBlock {
+                Text = label,
+                FontSize = 12.5,
+                Foreground = foreground,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(caption, 1);
+            row.Children.Add(caption);
+            button.Content = row;
+            button.Click += (o, e) => Choose(action);
+            return button;
+        }
+
+        void Choose(Action action)
+        {
+            if (actionTaken) return;
+            actionTaken = true;
+            dismissTimer.Stop();
+            Close();
+            if (action != null) Dispatcher.BeginInvoke(action, DispatcherPriority.Input);
+        }
+
+        public void ShowAbove(FrameworkElement anchor)
+        {
+            if (anchor == null || !anchor.IsLoaded)
+            {
+                Close();
+                return;
+            }
+            Point topLeft = anchor.PointToScreen(new Point(0, 0));
+            Point bottomRight = anchor.PointToScreen(new Point(anchor.ActualWidth, anchor.ActualHeight));
+
+            Show();
+            UpdateLayout();
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            RECT window;
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out window))
+            {
+                Close();
+                return;
+            }
+
+            int width = window.Right - window.Left;
+            int height = window.Bottom - window.Top;
+            int margin = 18;
+            int gap = 6;
+
+            int x = (int)Math.Round(bottomRight.X) - width + margin;
+            int y = (int)Math.Round(topLeft.Y) - height + margin - gap;
+
+            RECT bounds = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+            IntPtr mon = MonitorFromPoint(new POINT { X = (int)Math.Round(topLeft.X), Y = (int)Math.Round(topLeft.Y) }, MONITOR_DEFAULTTONEAREST);
+            if (mon != IntPtr.Zero)
+            {
+                var info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf(typeof(MONITORINFO)) };
+                if (GetMonitorInfo(mon, ref info)) bounds = info.rcWork;
+            }
+
+            if (y + margin < bounds.Top + 6)
+                y = (int)Math.Round(bottomRight.Y) - margin + gap;
+            int minX = bounds.Left + 6 - margin;
+            int maxX = bounds.Right - 6 - width + margin;
+            int minY = bounds.Top + 6 - margin;
+            int maxY = bounds.Bottom - 6 - height + margin;
+            if (x < minX) x = minX;
+            if (x > maxX) x = maxX;
+            if (y < minY) y = minY;
+            if (y > maxY) y = maxY;
+
+            SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
             };

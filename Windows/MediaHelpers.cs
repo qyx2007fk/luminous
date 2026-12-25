@@ -34,24 +34,40 @@ namespace Luminous
         const int SIIGBF_BIGGERSIZEOK = 0x1;
         const int SIIGBF_THUMBNAILONLY = 0x8;
 
-        public static bool Create(string videoPath, string destination)
+        public static BitmapSource ExtractFrame(string videoPath, int width, int height)
         {
-            if (string.IsNullOrEmpty(videoPath) || !File.Exists(videoPath)) return false;
+            if (string.IsNullOrEmpty(videoPath) || !File.Exists(videoPath)) return null;
             Guid iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
             IShellItemImageFactory factory = null;
             IntPtr hBitmap = IntPtr.Zero;
             try
             {
                 int hr = SHCreateItemFromParsingName(Path.GetFullPath(videoPath), IntPtr.Zero, ref iid, out factory);
-                if (hr != 0 || factory == null) return false;
+                if (hr != 0 || factory == null) return null;
                 // Thumbnail-only forbids the shell silently returning a generic
                 // file icon. Allow providers to return a frame larger than asked.
-                hr = factory.GetImage(new SIZE { Cx = 1280, Cy = 720 },
+                hr = factory.GetImage(new SIZE { Cx = Math.Max(320, width), Cy = Math.Max(180, height) },
                     SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, out hBitmap);
-                if (hr != 0 || hBitmap == IntPtr.Zero) return false;
+                if (hr != 0 || hBitmap == IntPtr.Zero) return null;
                 BitmapSource frame = Imaging.CreateBitmapSourceFromHBitmap(hBitmap, IntPtr.Zero,
                     Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                 frame.Freeze();
+                return frame;
+            }
+            catch (Exception) { return null; }
+            finally
+            {
+                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
+        }
+
+        public static bool Create(string videoPath, string destination)
+        {
+            BitmapSource frame = ExtractFrame(videoPath, 1280, 720);
+            if (frame == null) return false;
+            try
+            {
                 string temp = destination + ".tmp";
                 var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
                 encoder.Frames.Add(BitmapFrame.Create(frame));
@@ -65,11 +81,6 @@ namespace Luminous
                 try { if (File.Exists(destination + ".tmp")) File.Delete(destination + ".tmp"); }
                 catch (Exception) { }
                 return false;
-            }
-            finally
-            {
-                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
-                if (factory != null) Marshal.ReleaseComObject(factory);
             }
         }
     }

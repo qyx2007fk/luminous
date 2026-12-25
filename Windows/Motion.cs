@@ -43,6 +43,7 @@ namespace Luminous
         bool wasInside;
         int slot;
         LocalPage page;
+        public LocalPage Page { get { return page; } }
         MediaTelemetry lastMedia = MediaTelemetry.Empty;
         bool sceneInteractive;
         public Action<SceneSchema> OnSchema;

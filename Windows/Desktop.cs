@@ -111,6 +111,11 @@ namespace Luminous
             get { return windows.Count != 0 && IsWindow(host) && windows.TrueForAll(w => !w.IsDisposed && IsWindow(w.Handle)); }
         }
 
+        public Wallpaper PrimaryView
+        {
+            get { return views.Count > 0 ? views[0] : null; }
+        }
+
         static Win32Exception NativeError(string action)
         {
             int error = Marshal.GetLastWin32Error();

@@ -139,10 +139,13 @@
                     <TextBlock Name="Brightness" Grid.Column="2" Grid.Row="2" VerticalAlignment="Center" TextAlignment="Right"/>
                 </Grid>
                 <Grid Grid.Row="4" Margin="0,11,0,0">
-                    <Button Name="Reset" Height="40" Width="78" HorizontalAlignment="Left">重置</Button>
-                    <Button Name="Save" Height="40" Width="118" HorizontalAlignment="Right" Margin="0,0,173,0">保存副本</Button>
-                    <Button Name="Apply" Height="40" Width="161" HorizontalAlignment="Right"
-                            Background="{StaticResource Mint}" Foreground="#0F131B">应用到桌面</Button>
+                    <Button Name="Reset" Height="40" Width="68" HorizontalAlignment="Left">重置</Button>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Name="Save" Height="40" Width="96" Margin="0,0,10,0">保存副本</Button>
+                        <Button Name="LockScreen" Height="40" Width="110" Margin="0,0,10,0">锁屏壁纸 ▾</Button>
+                        <Button Name="Apply" Height="40" Width="128"
+                                Background="{StaticResource Mint}" Foreground="#0F131B">应用到桌面</Button>
+                    </StackPanel>
                 </Grid>
             </Grid>
         </Border>
