@@ -284,11 +284,15 @@ final class LocalPage: NSView, WKNavigationDelegate {
     private var props = [String: String]()
     private var lastMedia = MediaTelemetry.empty
     private var generation = 0
+    private let immediateShow: Bool
     var onSchema: ((SceneSchema) -> Void)?
+    var onReady: (() -> Void)?
+    var isReadyForSnapshot: Bool { ready && browser != nil }
 
-    init(frame: CGRect, file: String, mode: Mode = .scene) {
+    init(frame: CGRect, file: String, mode: Mode = .scene, immediateShow: Bool = false) {
         self.file = file
         self.mode = mode
+        self.immediateShow = immediateShow
         super.init(frame: frame)
         wantsLayer = true
         still.frame = bounds
@@ -296,17 +300,19 @@ final class LocalPage: NSView, WKNavigationDelegate {
         still.wantsLayer = true
         still.layer?.masksToBounds = true
         still.layer?.contentsGravity = .resizeAspectFill
-        if originals.contains(where: { $0.file == file }) {
-            let thumb = "t" + (file as NSString).deletingPathExtension + ".jpg"
-            if let cg = loadImage(assets.appendingPathComponent(thumb), 1280) {
-                still.layer?.contents = cg
+        if !immediateShow {
+            if originals.contains(where: { $0.file == file }) {
+                let thumb = "t" + (file as NSString).deletingPathExtension + ".jpg"
+                if let cg = loadImage(assets.appendingPathComponent(thumb), 1280) {
+                    still.layer?.contents = cg
+                }
+            } else if mode == .photo {
+                if let cg = loadImage(library.appendingPathComponent(file), 1280) {
+                    still.layer?.contents = cg
+                }
             }
-        } else if mode == .photo {
-            if let cg = loadImage(library.appendingPathComponent(file), 1280) {
-                still.layer?.contents = cg
-            }
+            addSubview(still)
         }
-        addSubview(still)
         start()
     }
 
@@ -415,7 +421,7 @@ final class LocalPage: NSView, WKNavigationDelegate {
 
             let web = WKWebView(frame: self.bounds, configuration: config)
             web.setValue(false, forKey: "drawsBackground")
-            web.alphaValue = 0
+            web.alphaValue = self.immediateShow ? 1 : 0
             web.navigationDelegate = self
             web.autoresizingMask = [.width, .height]
             self.browser = web
@@ -462,11 +468,14 @@ final class LocalPage: NSView, WKNavigationDelegate {
                 webView.evaluateJavaScript("luminousMedia(\(self.lastMedia.jsonString()))", completionHandler: nil)
             }
             self.applyPauseToWeb()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak webView] in
-                guard let self, let webView, self.browser == webView, !self.paused else { return }
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.28
-                    webView.animator().alphaValue = 1
+            self.onReady?()
+            if !self.immediateShow {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak webView] in
+                    guard let self, let webView, self.browser == webView, !self.paused else { return }
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.28
+                        webView.animator().alphaValue = 1
+                    }
                 }
             }
         }
@@ -485,6 +494,62 @@ final class LocalPage: NSView, WKNavigationDelegate {
                 ctx.duration = 0.24
                 web.animator().alphaValue = 1
             }
+        }
+    }
+
+    func captureSnapshot(hideTransientOverlays: Bool = true, completion: @escaping (CGImage?) -> Void) {
+        guard ready, let web = browser else {
+            completion(nil)
+            return
+        }
+        let performSnap: () -> Void = {
+            let cfg = WKSnapshotConfiguration()
+            cfg.afterScreenUpdates = true
+            web.takeSnapshot(with: cfg) { image, _ in
+                if hideTransientOverlays {
+                    web.evaluateJavaScript("""
+                        (function(){
+                          ['clock','music'].forEach(function(id){
+                            var el=document.getElementById(id);
+                            if(el && el.dataset.lumSnapVis !== undefined){
+                              el.style.visibility = el.dataset.lumSnapVis;
+                              delete el.dataset.lumSnapVis;
+                            }
+                          });
+                        })();
+                    """, completionHandler: nil)
+                }
+                guard let image else { completion(nil); return }
+                if let bestRep = image.representations
+                    .compactMap({ $0 as? NSBitmapImageRep })
+                    .max(by: { ($0.pixelsWide * $0.pixelsHigh) < ($1.pixelsWide * $1.pixelsHigh) }),
+                   let cg = bestRep.cgImage {
+                    completion(cg)
+                    return
+                }
+                var rect = NSRect(origin: .zero, size: image.size)
+                completion(image.cgImage(forProposedRect: &rect, context: nil, hints: nil))
+            }
+        }
+
+        if hideTransientOverlays {
+            web.evaluateJavaScript("""
+                (function(){
+                  ['clock','music'].forEach(function(id){
+                    var el=document.getElementById(id);
+                    if(el){
+                      el.dataset.lumSnapVis = el.style.visibility || '';
+                      el.style.visibility = 'hidden';
+                    }
+                  });
+                })();
+            """) { _, _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    performSnap()
+                }
+            }
+        } else {
+            performSnap()
         }
     }
 }

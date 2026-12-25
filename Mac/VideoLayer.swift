@@ -22,6 +22,7 @@ final class VideoLayerView: NSView {
     private var playbackRate: Float = 1.0
     private var props = [String: String]()
     override var isFlipped: Bool { true }
+    var currentPlaybackTime: CMTime { player.currentTime() }
 
     init(frame: CGRect, url: URL) {
         let item = AVPlayerItem(url: url)

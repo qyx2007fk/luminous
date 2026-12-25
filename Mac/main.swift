@@ -91,9 +91,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var importBtn: Pill!
     var resetBtn: Pill!
     var saveBtn: Pill!
+    var lockBtn: Pill!
     var applyBtn: Pill!
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var trayPause: NSMenuItem!
+    var trayLockStatus: NSMenuItem!
+    var trayLockDesktop: NSMenuItem!
+    var trayLockRestore: NSMenuItem!
+    var statusNotice: String?
+    var statusNoticeToken = 0
 
     @discardableResult
     func button(_ text: String, _ frame: NSRect, _ action: Selector, primary: Bool = false) -> Pill {
@@ -130,6 +136,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         trayPause = menu.addItem(withTitle: "暂停播放", action: #selector(toggle), keyEquivalent: "")
         trayPause.target = self
         menu.addItem(withTitle: "恢复系统桌面", action: #selector(stop), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let lockSubmenu = NSMenu()
+        lockSubmenu.autoenablesItems = false
+        trayLockStatus = lockSubmenu.addItem(withTitle: "当前锁屏：系统默认", action: nil, keyEquivalent: "")
+        trayLockStatus.isEnabled = false
+        lockSubmenu.addItem(.separator())
+        trayLockDesktop = lockSubmenu.addItem(withTitle: "将当前桌面设为锁屏", action: #selector(setActiveDesktopAsLockScreen), keyEquivalent: "")
+        trayLockDesktop.target = self
+        let trayLockPick = lockSubmenu.addItem(withTitle: "从本地选图设为锁屏…", action: #selector(pickImageForLockScreen), keyEquivalent: "")
+        trayLockPick.target = self
+        lockSubmenu.addItem(.separator())
+        trayLockRestore = lockSubmenu.addItem(withTitle: "还原原系统锁屏", action: #selector(restoreOriginalLockScreen), keyEquivalent: "")
+        trayLockRestore.target = self
+        let lockRoot = menu.addItem(withTitle: "锁屏壁纸", action: nil, keyEquivalent: "")
+        lockRoot.submenu = lockSubmenu
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 Luminous", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         tray.menu = menu
@@ -209,9 +230,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             value.alignment = .right
             values.append(value)
         }
-        resetBtn = button("重置", NSRect(x: 443, y: 596, width: 78, height: 40), #selector(reset))
-        saveBtn = button("保存副本", NSRect(x: 672, y: 596, width: 118, height: 40), #selector(saveCopy))
-        applyBtn = button("应用到桌面", NSRect(x: 802, y: 596, width: 161, height: 40), #selector(apply), primary: true)
+        resetBtn = button("重置", NSRect(x: 443, y: 596, width: 64, height: 40), #selector(reset))
+        saveBtn = button("保存副本", NSRect(x: 623, y: 596, width: 92, height: 40), #selector(saveCopy))
+        lockBtn = button("锁屏壁纸 ▾", NSRect(x: 725, y: 596, width: 104, height: 40), #selector(openLockScreenMenu(_:)))
+        applyBtn = button("应用到桌面", NSRect(x: 839, y: 596, width: 124, height: 40), #selector(apply), primary: true)
 
         // Sync launchAtLogin flag with actual LaunchAgent file state
         if data.config.launchAtLogin != LaunchAgent.isEnabled {
@@ -319,9 +341,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             b.frame = NSRect(x: tabsX + CGFloat(i) * (tabW + tabGap), y: rowY, width: tabW, height: 32)
         }
         schemaScroll.frame = NSRect(x: m.rx, y: m.h - 224, width: m.rw, height: 152)
-        resetBtn.frame = NSRect(x: m.rx, y: m.h - 62, width: 78, height: 40)
-        saveBtn.frame = NSRect(x: m.rx + m.rw - 291, y: m.h - 62, width: 118, height: 40)
-        applyBtn.frame = NSRect(x: m.rx + m.rw - 161, y: m.h - 62, width: 161, height: 40)
+        resetBtn.frame = NSRect(x: m.rx, y: m.h - 62, width: 64, height: 40)
+        saveBtn.frame = NSRect(x: m.rx + m.rw - 340, y: m.h - 62, width: 92, height: 40)
+        lockBtn.frame = NSRect(x: m.rx + m.rw - 238, y: m.h - 62, width: 104, height: 40)
+        applyBtn.frame = NSRect(x: m.rx + m.rw - 124, y: m.h - 62, width: 124, height: 40)
         tools()
     }
 
@@ -640,7 +663,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         display(nil)
     }
 
-    func report(_ error: Error) { NSAlert(error: error).runModal() }
+    func report(_ error: Error) {
+        NSApp.activate(ignoringOtherApps: true)
+        NSAlert(error: error).runModal()
+    }
 
     @objc func importImage() {
         let dialog = NSOpenPanel()
@@ -701,12 +727,125 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func apply() {
+        applyCore(syncLock: data.config.syncLockScreenOnApply)
+    }
+
+    private func applyCore(syncLock: Bool) {
         guard let image = draft.picture(size: 3840) else { report(CocoaError(.fileReadCorruptFile)); return }
         let old = data.active?.file
         guard persist({ $0.active = draft; $0.paused = false }) else { return }
         activeImage = image
         mount()
         data.discardUnused(old)
+        if syncLock {
+            applySceneToLockScreen(draft, matchLiveDesktop: true, matchPreview: true, silent: true, prefix: "桌面与锁屏已同步")
+        }
+    }
+
+    private func flashStatus(_ text: String, duration: TimeInterval = 3.5) {
+        statusNoticeToken += 1
+        let token = statusNoticeToken
+        statusNotice = text
+        refresh()
+        if duration > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+                guard let self, self.statusNoticeToken == token else { return }
+                self.statusNotice = nil
+                self.refresh()
+            }
+        }
+    }
+
+    private func isMatchingActive(_ scene: Scene) -> Bool {
+        guard let active = data.active else { return false }
+        return active.file == scene.file
+            && active.isVivifiedPhoto == scene.isVivifiedPhoto
+            && active.sceneProps == scene.sceneProps
+    }
+
+    private func applySceneToLockScreen(_ scene: Scene,
+                                        matchLiveDesktop: Bool,
+                                        matchPreview: Bool,
+                                        silent: Bool,
+                                        prefix: String = "已更新锁屏") {
+        flashStatus(silent ? "正在同步高清锁屏壁纸…" : "正在生成高清锁屏壁纸…", duration: 0)
+        let liveCanvas = matchLiveDesktop ? desktops.first?.canvas : nil
+        let previewCanvas = matchPreview ? preview : nil
+        LockScreenManager.shared.applyScene(scene, liveCanvas: liveCanvas, previewCanvas: previewCanvas) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let title):
+                self.flashStatus("\(prefix)  ·  \(title)")
+            case .failure(let error):
+                self.statusNotice = nil
+                self.refresh()
+                if !silent {
+                    self.report(error)
+                }
+            }
+        }
+    }
+
+    @objc func openLockScreenMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let currentLabel = LockScreenManager.shared.currentName.map { "当前锁屏：\($0)" } ?? "当前锁屏：系统默认"
+        let info = menu.addItem(withTitle: currentLabel, action: nil, keyEquivalent: "")
+        info.isEnabled = false
+        menu.addItem(.separator())
+        let setDraft = menu.addItem(withTitle: "将当前壁纸设为锁屏", action: #selector(setDraftAsLockScreen), keyEquivalent: "")
+        setDraft.target = self
+        let pickImg = menu.addItem(withTitle: "从本地选图设为锁屏…", action: #selector(pickImageForLockScreen), keyEquivalent: "")
+        pickImg.target = self
+        menu.addItem(.separator())
+        let applyBoth = menu.addItem(withTitle: "同时应用到桌面与锁屏", action: #selector(applyToDesktopAndLockScreen), keyEquivalent: "")
+        applyBoth.target = self
+        menu.addItem(.separator())
+        let restore = menu.addItem(withTitle: "还原原系统锁屏", action: #selector(restoreOriginalLockScreen), keyEquivalent: "")
+        restore.target = self
+        restore.isEnabled = LockScreenManager.shared.canRestore
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc func setDraftAsLockScreen() {
+        applySceneToLockScreen(draft, matchLiveDesktop: isMatchingActive(draft), matchPreview: true, silent: false)
+    }
+
+    @objc func setActiveDesktopAsLockScreen() {
+        guard let active = data.active else { return }
+        applySceneToLockScreen(active, matchLiveDesktop: true, matchPreview: draft == active, silent: false)
+    }
+
+    @objc func applyToDesktopAndLockScreen() {
+        applyCore(syncLock: false)
+        guard data.active == draft else { return }
+        applySceneToLockScreen(draft, matchLiveDesktop: true, matchPreview: true, silent: false, prefix: "桌面与锁屏已更新")
+    }
+
+    @objc func pickImageForLockScreen() {
+        NSApp.activate(ignoringOtherApps: true)
+        let dialog = NSOpenPanel()
+        var types: [UTType] = [.png, .jpeg, .heic, .tiff]
+        if let webp = UTType(filenameExtension: "webp") { types.append(webp) }
+        dialog.allowedContentTypes = types
+        dialog.canChooseDirectories = false
+        dialog.message = "选择任意高清图片作为 macOS 锁屏壁纸（不影响 Luminous 动态桌面）。"
+        guard dialog.runModal() == .OK, let url = dialog.url else { return }
+        do {
+            let label = try LockScreenManager.shared.applyImageFile(url)
+            flashStatus("已更新锁屏  ·  \(label)")
+        } catch {
+            report(error)
+        }
+    }
+
+    @objc func restoreOriginalLockScreen() {
+        do {
+            try LockScreenManager.shared.restoreOriginal()
+            flashStatus("已还原原系统锁屏")
+        } catch {
+            report(error)
+        }
     }
 
     @objc func screenParametersChanged() {
@@ -797,16 +936,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         preview.setSpeed(previewPaused ? 0 : Float(draft.speed) / 100)
         let active = !desktops.isEmpty
         trayPause.title = data.paused ? "继续播放" : "暂停播放"
+        trayLockStatus?.title = LockScreenManager.shared.currentName.map { "当前锁屏：\($0)" } ?? "当前锁屏：系统默认"
+        trayLockDesktop?.isEnabled = data.active != nil
+        trayLockRestore?.isEnabled = LockScreenManager.shared.canRestore
         pause.title = trayPause.title
         pause.update(false)
         pause.isEnabled = active
         pause.alphaValue = active ? 1 : 0.45
         if let scene = data.active {
             let state = data.paused ? "已暂停" : focusPause ? "专注暂停" : (sleeping || locked || lowPower) ? "节能暂停" : "桌面"
-            status.stringValue = active ? "\(state)  ·  \(scene.name)" : "无法载入壁纸，请重新选择"
+            status.stringValue = statusNotice ?? (active ? "\(state)  ·  \(scene.name)" : "无法载入壁纸，请重新选择")
             let rate = suspended || data.paused ? 0 : Float(scene.speed) / 100
             desktops.forEach { $0.canvas.setSpeed(rate) }
-        } else { status.stringValue = "当前使用系统壁纸" }
+        } else {
+            status.stringValue = statusNotice ?? "当前使用系统壁纸"
+        }
 
         let desktopRunning = active && !(suspended || data.paused) && (data.active?.isDynamic == true)
         let previewRunning = !previewPaused && draft.isDynamic
