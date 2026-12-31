@@ -43,6 +43,7 @@ struct Scene: Codable, Equatable {
     var props: [String: String]?
     var vivify: Bool?
     var pinned: Bool?
+    var id: String?
 
     var controls: Interaction { interaction ?? Interaction() }
     var sceneProps: [String: String] { props ?? [:] }
@@ -122,6 +123,7 @@ func loadImage(_ url: URL, _ size: Int) -> CGImage? {
 struct Library: Codable {
     var saved = [Scene]()
     var pinnedBuiltins: [String]?
+    var order: [String]?
     var active: Scene?
     var paused = false
     var preferences: Preferences?
@@ -147,7 +149,10 @@ struct Library: Codable {
     static func read() -> Library {
         guard let bytes = try? Data(contentsOf: url),
               var value = try? JSONDecoder().decode(Library.self, from: bytes) else { return Library() }
-        for i in value.saved.indices { migrate(&value.saved[i]) }
+        for i in value.saved.indices {
+            migrate(&value.saved[i])
+            if value.saved[i].id == nil { value.saved[i].id = UUID().uuidString }
+        }
         if var active = value.active { migrate(&active); value.active = active }
         value.saved.removeAll { !$0.valid }
         if let scene = value.active, !scene.valid { value.active = nil }
@@ -179,8 +184,9 @@ struct Library: Codable {
             return
         }
         guard let image = loadImage(url, 3840) else { throw CocoaError(.fileReadCorruptFile) }
-        let item = Scene(name: url.deletingPathExtension().lastPathComponent,
+        var item = Scene(name: url.deletingPathExtension().lastPathComponent,
                          file: UUID().uuidString + ".jpg", effect: 0)
+        item.id = UUID().uuidString
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         let copy = library.appendingPathComponent(item.file)
         guard let sink = CGImageDestinationCreateWithURL(copy as CFURL, UTType.jpeg.identifier as CFString, 1, nil)

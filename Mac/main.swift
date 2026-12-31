@@ -557,28 +557,114 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         tools()
     }
 
+    func sceneKey(_ scene: Scene) -> String {
+        if let id = scene.id { return "s:" + id }
+        return "b:" + scene.file
+    }
+
+    func isPinned(_ scene: Scene, in library: Library) -> Bool {
+        if scene.id == nil { return (library.pinnedBuiltins ?? []).contains(scene.file) }
+        return scene.isPinned
+    }
+
+    func normalizedOrder(_ library: inout Library) -> [String] {
+        var map = [String: Scene]()
+        for scene in originals { map[sceneKey(scene)] = scene }
+        for index in library.saved.indices {
+            if library.saved[index].id == nil { library.saved[index].id = UUID().uuidString }
+            let scene = library.saved[index]
+            map[sceneKey(scene)] = scene
+        }
+        var keys = [String]()
+        var seen = Set<String>()
+        for key in library.order ?? [] where map[key] != nil {
+            if seen.insert(key).inserted { keys.append(key) }
+        }
+        let pinnedFiles = library.pinnedBuiltins ?? []
+        var builtinSeen = Set<String>()
+        var fallback = [Scene]()
+        fallback.append(contentsOf: library.saved.filter { $0.isPinned })
+        for file in pinnedFiles where !builtinSeen.contains(file) {
+            if let scene = originals.first(where: { $0.file == file }) {
+                builtinSeen.insert(file)
+                fallback.append(scene)
+            }
+        }
+        let pinnedSet = Set(pinnedFiles)
+        fallback.append(contentsOf: originals.filter { !pinnedSet.contains($0.file) })
+        fallback.append(contentsOf: library.saved.filter { !$0.isPinned })
+        for scene in fallback {
+            let key = sceneKey(scene)
+            if seen.insert(key).inserted { keys.append(key) }
+        }
+        let pinnedKeys = keys.filter { key in
+            guard let scene = map[key] else { return false }
+            return isPinned(scene, in: library)
+        }
+        let unpinnedKeys = keys.filter { key in
+            guard let scene = map[key] else { return false }
+            return !isPinned(scene, in: library)
+        }
+        library.order = pinnedKeys + unpinnedKeys
+        return library.order ?? []
+    }
+
+    func sceneForKey(_ key: String) -> Scene? {
+        if key.hasPrefix("s:") {
+            let id = String(key.dropFirst(2))
+            return data.saved.first(where: { $0.id == id })
+        }
+        if key.hasPrefix("b:") {
+            let file = String(key.dropFirst(2))
+            return originals.first(where: { $0.file == file })
+        }
+        return nil
+    }
+
+    func canReorder(_ dragged: Scene, onto target: Scene) -> Bool {
+        return sceneKey(dragged) != sceneKey(target)
+            && isPinned(dragged, in: data) == isPinned(target, in: data)
+    }
+
+    func reorderScene(draggedKey key: String, target: Scene, after: Bool) {
+        guard let dragged = sceneForKey(key), canReorder(dragged, onto: target) else { return }
+        let targetKey = sceneKey(target)
+        var next = data
+        var keys = normalizedOrder(&next)
+        guard let sourceIndex = keys.firstIndex(of: key) else { return }
+        keys.remove(at: sourceIndex)
+        guard let targetIndex = keys.firstIndex(of: targetKey) else { return }
+        keys.insert(key, at: after ? targetIndex + 1 : targetIndex)
+        next.order = keys
+        do {
+            try next.write()
+            data = next
+        } catch {
+            report(error)
+            return
+        }
+        buildCards()
+        applySelectionVisual()
+    }
+
     func buildCards() {
         cards.subviews = []
         cardViews = []
         tiles = []
         checkMarks = []
         libraryMeta.stringValue = "\(scenes.count) 款壁纸  ·  我的 \(data.saved.count)"
-        let pinnedFiles = data.pinnedBuiltins ?? []
+        let orderedKeys = normalizedOrder(&data)
+        var sceneMap = [String: Scene]()
+        for scene in originals { sceneMap[sceneKey(scene)] = scene }
+        for scene in data.saved { sceneMap[sceneKey(scene)] = scene }
         var entries: [(scene: Scene, canonical: Int, savedIndex: Int?, isBuiltin: Bool, pinned: Bool)] = []
-        for (savedIndex, scene) in data.saved.enumerated() where scene.isPinned {
-            entries.append((scene, originals.count + savedIndex, savedIndex, false, true))
-        }
-        var seenBuiltin = Set<String>()
-        for file in pinnedFiles where !seenBuiltin.contains(file) {
-            guard let originalIndex = originals.firstIndex(where: { $0.file == file }) else { continue }
-            seenBuiltin.insert(file)
-            entries.append((originals[originalIndex], originalIndex, nil, true, true))
-        }
-        for (originalIndex, scene) in originals.enumerated() where !seenBuiltin.contains(scene.file) {
-            entries.append((scene, originalIndex, nil, true, false))
-        }
-        for (savedIndex, scene) in data.saved.enumerated() where !scene.isPinned {
-            entries.append((scene, originals.count + savedIndex, savedIndex, false, false))
+        for key in orderedKeys {
+            guard let scene = sceneMap[key] else { continue }
+            if let id = scene.id, let savedIndex = data.saved.firstIndex(where: { $0.id == id }) {
+                entries.append((scene, originals.count + savedIndex, savedIndex, false, isPinned(scene, in: data)))
+            } else if let originalIndex = originals.firstIndex(where: { $0.file == scene.file }) {
+                entries.append((scene, originalIndex, nil, true, isPinned(scene, in: data)))
+            }
         }
         for entry in entries {
             let scene = entry.scene
@@ -622,7 +708,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 pinLabel.alignment = .center
                 card.addSubview(pinBadge)
             }
-            let hit = NSButton(title: "", target: self, action: #selector(pick(_:)))
+            let dropLine = Surface(frame: NSRect(x: 6, y: 1, width: 164, height: 3))
+            dropLine.style(mint, radius: 1.5)
+            dropLine.isHidden = true
+            card.addSubview(dropLine)
+            let hit = CardButton(frame: card.bounds)
+            hit.target = self
+            hit.action = #selector(pick(_:))
             hit.frame = card.bounds
             hit.tag = entry.canonical
             hit.toolTip = scene.name
@@ -662,6 +754,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 menu.addItem(delete)
             }
             hit.menu = menu
+            let dragSceneKey = sceneKey(scene)
+            hit.dragKey = { dragSceneKey }
+            hit.canAcceptDrop = { [weak self] pasteboard in
+                guard let self, let key = pasteboard.string(forType: .luminousWallpaper),
+                      let dragged = self.sceneForKey(key) else { return false }
+                return self.canReorder(dragged, onto: scene)
+            }
+            hit.performDrop = { [weak self] pasteboard, after in
+                guard let self, let key = pasteboard.string(forType: .luminousWallpaper),
+                      let dragged = self.sceneForKey(key), self.canReorder(dragged, onto: scene) else { return false }
+                DispatchQueue.main.async { self.reorderScene(draggedKey: key, target: scene, after: after) }
+                return true
+            }
+            hit.dropIndicator = { [weak dropLine, weak card] after in
+                guard let dropLine, let card else { return }
+                if let after {
+                    let y = after ? card.bounds.height - 4 : 1
+                    dropLine.frame = NSRect(x: 6, y: y, width: card.bounds.width - 12, height: 3)
+                    dropLine.isHidden = false
+                } else {
+                    dropLine.isHidden = true
+                }
+            }
             card.addSubview(hit)
             tiles.append(hit)
         }
@@ -1058,6 +1173,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard prompt.runModal() == .alertFirstButtonReturn else { return }
         var item = draft
         item.pinned = false
+        item.id = UUID().uuidString
         let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { item.name = String(text.prefix(50)) }
         guard persist({ $0.saved.append(item) }) else { return }
@@ -1067,26 +1183,51 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func togglePinFromMenu(_ sender: NSMenuItem) {
         let tag = sender.tag
+        var next = data
+        var key = ""
+        var pin = false
         if tag >= 0 {
-            guard tag < data.saved.count else { return }
-            var nextSaved = data.saved
-            var scene = nextSaved[tag]
-            scene.pinned = !scene.isPinned
-            nextSaved[tag] = scene
-            guard persist({ $0.saved = nextSaved }) else { return }
-            if selection == originals.count + tag { draft.pinned = scene.pinned }
+            guard tag < next.saved.count else { return }
+            var scene = next.saved[tag]
+            pin = !scene.isPinned
+            scene.pinned = pin
+            next.saved[tag] = scene
+            key = sceneKey(scene)
         } else {
             let originalIndex = -tag - 1
             guard originals.indices.contains(originalIndex) else { return }
             let file = originals[originalIndex].file
-            var pinned = data.pinnedBuiltins ?? []
-            if pinned.contains(file) {
-                pinned.removeAll { $0 == file }
+            key = sceneKey(originals[originalIndex])
+            var pinned = next.pinnedBuiltins ?? []
+            if let index = pinned.firstIndex(of: file) {
+                pinned.remove(at: index)
+                pin = false
             } else {
                 pinned.insert(file, at: 0)
+                pin = true
             }
-            guard persist({ $0.pinnedBuiltins = pinned }) else { return }
+            next.pinnedBuiltins = pinned
         }
+        var keys = normalizedOrder(&next)
+        keys.removeAll { $0 == key }
+        if pin {
+            keys.insert(key, at: 0)
+        } else {
+            let boundary = next.saved.filter { $0.isPinned }.count
+                + (next.pinnedBuiltins ?? []).filter { file in
+                    originals.contains(where: { $0.file == file })
+                }.count
+            keys.insert(key, at: min(boundary, keys.count))
+        }
+        next.order = keys
+        do {
+            try next.write()
+            data = next
+        } catch {
+            report(error)
+            return
+        }
+        if tag >= 0, selection == originals.count + tag { draft.pinned = pin }
         buildCards()
         applySelectionVisual()
     }
@@ -1132,10 +1273,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.addButton(withTitle: "取消")
         if #available(macOS 11.0, *) { alert.buttons[0].hasDestructiveAction = true }
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard savedIndex < data.saved.count else { return }
         let previous = scenes.indices.contains(selection) ? scenes[selection] : nil
         let file = scene.file
-        guard persist({ $0.saved.remove(at: savedIndex) }) else { return }
+        var next = data
+        next.saved.remove(at: savedIndex)
+        if let id = scene.id { next.order?.removeAll { $0 == "s:" + id } }
+        do {
+            try next.write()
+            data = next
+        } catch {
+            report(error)
+            return
+        }
         data.discardUnused(file)
         buildCards()
         if let previous, let nextIndex = scenes.firstIndex(where: {

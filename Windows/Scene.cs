@@ -26,6 +26,7 @@ namespace Luminous
         public List<SceneProp> Props = new List<SceneProp>();
         public bool Vivify;
         public bool Pinned;
+        public string Id;
         public bool Video
         {
             get
@@ -177,6 +178,7 @@ namespace Luminous
         static readonly XmlSerializer Serializer = new XmlSerializer(typeof(Store));
         public List<Scene> Saved = new List<Scene>();
         public List<string> PinnedBuiltins = new List<string>();
+        public List<string> Order = new List<string>();
         public Scene Active;
         public bool Paused;
         public Preferences Settings = new Preferences();
@@ -199,10 +201,17 @@ namespace Luminous
                 var store = (Store)Serializer.Deserialize(reader);
                 store.Saved.RemoveAll(s => s == null || !s.IsValid());
                 if (store.Active != null && !store.Active.IsValid()) store.Active = null;
-                foreach (var item in store.Saved) { MigrateLegacyBuiltin(item); item.RestoreLight(); if (item.Props == null) item.Props = new List<SceneProp>(); }
+                foreach (var item in store.Saved)
+                {
+                    MigrateLegacyBuiltin(item);
+                    item.RestoreLight();
+                    if (item.Props == null) item.Props = new List<SceneProp>();
+                    if (string.IsNullOrEmpty(item.Id)) item.Id = Guid.NewGuid().ToString("N");
+                }
                 if (store.Active != null) { MigrateLegacyBuiltin(store.Active); store.Active.RestoreLight(); if (store.Active.Props == null) store.Active.Props = new List<SceneProp>(); }
                 if (store.Settings == null) store.Settings = new Preferences();
                 if (store.PinnedBuiltins == null) store.PinnedBuiltins = new List<string>();
+                if (store.Order == null) store.Order = new List<string>();
                 return store;
             }
         }
@@ -329,6 +338,7 @@ namespace Luminous
             try
             {
                 File.WriteAllBytes(Path.Combine(Folder, item.FileName), bytes);
+                item.Id = Guid.NewGuid().ToString("N");
                 Saved.Add(item);
                 Write();
                 return item;
@@ -359,6 +369,7 @@ namespace Luminous
                     try { VideoThumbnails.Create(Path.Combine(Folder, item.FileName), thumbPath); }
                     catch (Exception) { }
                 }
+                item.Id = Guid.NewGuid().ToString("N");
                 Saved.Add(item);
                 Write();
                 return item;
@@ -465,6 +476,7 @@ namespace Luminous
                 catch { try { if (Directory.Exists(dest)) Directory.Delete(dest, true); } catch (Exception) { } throw; }
                 var item = new Scene { Name = Path.GetFileNameWithoutExtension(source),
                     FileName = id + "/index.html", Strength = 0 };
+                item.Id = Guid.NewGuid().ToString("N");
                 Saved.Add(item);
                 try { Write(); return item; }
                 catch
@@ -495,6 +507,7 @@ namespace Luminous
                 CopyDirectoryChecked(root, dest, ref copied, maxTotal);
                 var item = new Scene { Name = new DirectoryInfo(root.TrimEnd('\\', '/')).Name,
                     FileName = id + "/index.html", Strength = 0 };
+                item.Id = Guid.NewGuid().ToString("N");
                 Saved.Add(item);
                 try { Write(); return item; }
                 catch
@@ -534,6 +547,7 @@ namespace Luminous
             try
             {
                 using (var output = File.Create(Path.Combine(Folder, item.FileName))) encoder.Save(output);
+                item.Id = Guid.NewGuid().ToString("N");
                 Saved.Add(item);
                 Write();
                 return item;

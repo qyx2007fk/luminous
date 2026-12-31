@@ -42,6 +42,8 @@ namespace Luminous
         readonly List<Scene> builtins = Images.Builtins;
         readonly List<Border> tiles = new List<Border>();
         readonly Dictionary<Scene, Border> selectionMarks = new Dictionary<Scene, Border>();
+        readonly Dictionary<Scene, Border> dropLines = new Dictionary<Scene, Border>();
+        const string WallpaperDragFormat = "Luminous.Wallpaper";
         readonly List<Desktop> retiring = new List<Desktop>();
         readonly Grid root;
         Grid previewHost, previewStage, headerBar, contentGrid;
@@ -329,6 +331,7 @@ namespace Luminous
             cards.Children.Clear();
             tiles.Clear();
             selectionMarks.Clear();
+            dropLines.Clear();
             Get<TextBlock>("LibraryMeta").Text =
                 (builtins.Count + store.Saved.Count) + " 款壁纸  ·  我的 " + store.Saved.Count;
             var cardStyle = (Style)root.FindResource("CardButton");
@@ -345,16 +348,41 @@ namespace Luminous
                     FontWeight = FontWeights.SemiBold, Foreground = TextPrimary,
                     Margin = new Thickness(0, 0, 42, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 bool isBuiltin = builtins.Contains(item);
-                bool pinned = isBuiltin
-                    ? store.PinnedBuiltins != null && store.PinnedBuiltins.Contains(item.FileName)
-                    : item.Pinned;
+                bool pinned = IsPinned(item);
                 string builtinBadge = (item.Name != null && item.Name.StartsWith("摸鱼")) ? "摸鱼" : "旗舰";
                 string badge = item.Video ? "视频" : item.Package ? "场景包" : item.VivifiedPhoto ? "活体" : item.Web ? (isBuiltin ? builtinBadge : "HTML") : Effects[item.Effect];
                 caption.Children.Add(new TextBlock { Text = badge, FontSize = 11.5, FontWeight = FontWeights.SemiBold,
                     Foreground = item.Dynamic ? Mint : StaticDot, HorizontalAlignment = HorizontalAlignment.Right });
                 body.Children.Add(caption);
                 var button = new Button { Height = 144, Content = body, ToolTip = item.Name, Style = cardStyle };
-                button.Click += (o, e) => Run(() => Select(item));
+                Point dragStart = new Point();
+                bool dragArmed = false, suppressClick = false;
+                button.Click += (o, e) => {
+                    if (suppressClick) { suppressClick = false; return; }
+                    Run(() => Select(item));
+                };
+                button.PreviewMouseLeftButtonDown += (o, e) => {
+                    if (e.LeftButton == MouseButtonState.Pressed)
+                    {
+                        dragStart = e.GetPosition(button);
+                        dragArmed = true;
+                    }
+                };
+                button.PreviewMouseLeftButtonUp += (o, e) => { dragArmed = false; };
+                button.PreviewMouseMove += (o, e) => {
+                    if (!dragArmed || e.LeftButton != MouseButtonState.Pressed) return;
+                    Point p = e.GetPosition(button);
+                    if (Math.Abs(p.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance
+                        && Math.Abs(p.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                    dragArmed = false;
+                    suppressClick = true;
+                    var clearClick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+                    clearClick.Tick += (s, args) => { clearClick.Stop(); suppressClick = false; };
+                    DragDrop.DoDragDrop(button, new DataObject(WallpaperDragFormat, item), DragDropEffects.Move);
+                    clearClick.Stop();
+                    clearClick.Start();
+                    e.Handled = true;
+                };
                 button.PreviewMouseRightButtonUp += (o, e) => {
                     e.Handled = true;
                     ShowWallpaperMenu(item, button, e);
@@ -386,32 +414,128 @@ namespace Luminous
                         }
                     });
                 }
+                var dropLine = new Border {
+                    Height = 3, CornerRadius = new CornerRadius(1.5), Background = Mint,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(8, 3, 8, 0), Visibility = Visibility.Collapsed,
+                    IsHitTestVisible = false
+                };
+                Panel.SetZIndex(dropLine, 30);
+                layer.Children.Add(dropLine);
+                dropLines[item] = dropLine;
                 var tile = new Border { Tag = item, Width = 172, Height = 148, Child = layer,
                     CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2),
-                    BorderBrush = Brushes.Transparent, Margin = new Thickness(6) };
+                    BorderBrush = Brushes.Transparent, Margin = new Thickness(6), AllowDrop = true };
+                tile.DragOver += (o, e) => {
+                    var dragged = e.Data.GetData(WallpaperDragFormat) as Scene;
+                    bool allowed = dragged != null && !ReferenceEquals(dragged, item)
+                        && IsPinned(dragged) == IsPinned(item);
+                    if (!allowed)
+                    {
+                        e.Effects = DragDropEffects.None;
+                        HideDropLines();
+                        e.Handled = true;
+                        return;
+                    }
+                    e.Effects = DragDropEffects.Move;
+                    HideDropLines();
+                    Point p = e.GetPosition(button);
+                    bool after = p.Y > button.ActualHeight / 2;
+                    dropLine.VerticalAlignment = after ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                    dropLine.Margin = after ? new Thickness(8, 0, 8, 3) : new Thickness(8, 3, 8, 0);
+                    dropLine.Visibility = Visibility.Visible;
+                    e.Handled = true;
+                };
+                tile.DragLeave += (o, e) => { dropLine.Visibility = Visibility.Collapsed; };
+                tile.Drop += (o, e) => {
+                    var dragged = e.Data.GetData(WallpaperDragFormat) as Scene;
+                    Point p = e.GetPosition(button);
+                    bool after = p.Y > button.ActualHeight / 2;
+                    HideDropLines();
+                    e.Handled = true;
+                    if (dragged == null || ReferenceEquals(dragged, item)
+                        || IsPinned(dragged) != IsPinned(item)) return;
+                    Run(() => Reorder(dragged, item, after));
+                };
                 tiles.Add(tile);
                 selectionMarks[item] = mark;
                 cards.Children.Add(tile);
             }
         }
 
-        List<Scene> OrderedLibrary()
+        bool IsPinned(Scene item)
         {
+            if (item == null) return false;
+            if (string.IsNullOrEmpty(item.Id))
+                return store.PinnedBuiltins != null && store.PinnedBuiltins.Contains(item.FileName);
+            return item.Pinned;
+        }
+
+        string SceneKey(Scene item)
+        {
+            return string.IsNullOrEmpty(item.Id) ? "b:" + item.FileName : "s:" + item.Id;
+        }
+
+        Dictionary<string, Scene> LibraryMap()
+        {
+            var map = new Dictionary<string, Scene>(StringComparer.Ordinal);
+            foreach (var item in builtins) map[SceneKey(item)] = item;
+            foreach (var item in store.Saved)
+            {
+                if (string.IsNullOrEmpty(item.Id)) item.Id = Guid.NewGuid().ToString("N");
+                map[SceneKey(item)] = item;
+            }
+            return map;
+        }
+
+        void EnsureOrder(Dictionary<string, Scene> map)
+        {
+            var keys = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string key in store.Order ?? new List<string>())
+                if (map.ContainsKey(key) && seen.Add(key)) keys.Add(key);
+
             var pinnedFiles = store.PinnedBuiltins ?? new List<string>();
-            var seen = new HashSet<string>();
-            var pinnedBuiltin = new List<Scene>();
+            var builtinSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var fallback = new List<Scene>();
+            fallback.AddRange(store.Saved.Where(s => s.Pinned));
             foreach (string file in pinnedFiles)
             {
-                if (string.IsNullOrEmpty(file) || !seen.Add(file)) continue;
+                if (string.IsNullOrEmpty(file) || !builtinSeen.Add(file)) continue;
                 var scene = builtins.Find(b => string.Equals(b.FileName, file, StringComparison.OrdinalIgnoreCase));
-                if (scene != null) pinnedBuiltin.Add(scene);
+                if (scene != null) fallback.Add(scene);
             }
-            var pinnedSet = new HashSet<string>(pinnedBuiltin.Select(b => b.FileName), StringComparer.OrdinalIgnoreCase);
-            return store.Saved.Where(s => s.Pinned)
-                .Concat(pinnedBuiltin)
-                .Concat(builtins.Where(b => !pinnedSet.Contains(b.FileName)))
-                .Concat(store.Saved.Where(s => !s.Pinned))
-                .ToList();
+            var pinnedSet = new HashSet<string>(pinnedFiles, StringComparer.OrdinalIgnoreCase);
+            fallback.AddRange(builtins.Where(b => !pinnedSet.Contains(b.FileName)));
+            fallback.AddRange(store.Saved.Where(s => !s.Pinned));
+            foreach (var scene in fallback)
+            {
+                string key = SceneKey(scene);
+                if (seen.Add(key)) keys.Add(key);
+            }
+
+            var pinnedKeys = new List<string>();
+            var unpinnedKeys = new List<string>();
+            foreach (string key in keys)
+            {
+                Scene scene;
+                if (!map.TryGetValue(key, out scene)) continue;
+                if (IsPinned(scene)) pinnedKeys.Add(key); else unpinnedKeys.Add(key);
+            }
+            store.Order = pinnedKeys.Concat(unpinnedKeys).ToList();
+        }
+
+        List<Scene> OrderedLibrary()
+        {
+            var map = LibraryMap();
+            EnsureOrder(map);
+            var list = new List<Scene>();
+            foreach (string key in store.Order)
+            {
+                Scene scene;
+                if (map.TryGetValue(key, out scene)) list.Add(scene);
+            }
+            return list;
         }
 
         void Select(Scene item, Scene initial = null)
@@ -446,6 +570,11 @@ namespace Luminous
                     mark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
                 if (active && bringIntoView) tile.BringIntoView();
             }
+        }
+
+        void HideDropLines()
+        {
+            foreach (var line in dropLines.Values) line.Visibility = Visibility.Collapsed;
         }
 
         void SyncTitleMeta()
@@ -993,6 +1122,7 @@ namespace Luminous
             if (name == null) return;
             var item = draft.Copy();
             item.Pinned = false;
+            item.Id = Guid.NewGuid().ToString("N");
             item.Name = name;
             store.Saved.Add(item);
             try { store.Write(); }
@@ -1007,8 +1137,7 @@ namespace Luminous
             bool editable = item != null && store.Saved.Contains(item);
             bool isBuiltin = item != null && builtins.Contains(item);
             bool canPin = editable || isBuiltin;
-            bool pinned = editable ? item.Pinned
-                : isBuiltin && store.PinnedBuiltins != null && store.PinnedBuiltins.Contains(item.FileName);
+            bool pinned = item != null && IsPinned(item);
             WallpaperMenu menu = null;
             menu = new WallpaperMenu(this, item,
                 pinned,
@@ -1042,9 +1171,12 @@ namespace Luminous
             if (index < 0) return;
             if (!DeleteWallpaperDialog.Confirm(this, item.Name)) return;
             Scene keep = selected;
+            string deleteKey = SceneKey(item);
+            var prevOrder = store.Order == null ? null : new List<string>(store.Order);
+            if (store.Order != null) store.Order.Remove(deleteKey);
             store.Saved.RemoveAt(index);
             try { store.Write(); }
-            catch { store.Saved.Insert(index, item); throw; }
+            catch { store.Saved.Insert(index, item); store.Order = prevOrder; throw; }
             string file = item.FileName;
             BuildCards();
             Scene next = keep == null || ReferenceEquals(keep, item) ? builtins[0]
@@ -1056,28 +1188,77 @@ namespace Luminous
         void TogglePin(Scene item)
         {
             if (item == null) return;
+            var map = LibraryMap();
+            EnsureOrder(map);
+            var prevOrder = new List<string>(store.Order ?? new List<string>());
             int savedIndex = store.Saved.IndexOf(item);
+            bool pin;
+            List<string> prevBuiltins = null;
             if (savedIndex >= 0)
             {
-                bool pinned = !item.Pinned;
-                item.Pinned = pinned;
-                try { store.Write(); }
-                catch { item.Pinned = !pinned; throw; }
+                pin = !item.Pinned;
+                item.Pinned = pin;
             }
             else if (builtins.Contains(item))
             {
-                var original = new List<string>(store.PinnedBuiltins ?? new List<string>());
-                var next = new List<string>(original);
+                prevBuiltins = new List<string>(store.PinnedBuiltins ?? new List<string>());
+                var next = new List<string>(prevBuiltins);
                 string file = item.FileName;
-                if (next.Remove(file)) { }
-                else next.Insert(0, file);
+                if (next.Remove(file)) pin = false;
+                else { next.Insert(0, file); pin = true; }
                 store.PinnedBuiltins = next;
-                try { store.Write(); }
-                catch { store.PinnedBuiltins = original; throw; }
             }
             else return;
+            string key = SceneKey(item);
+            var keys = store.Order ?? new List<string>();
+            keys.Remove(key);
+            if (pin)
+            {
+                keys.Insert(0, key);
+            }
+            else
+            {
+                int at = 0;
+                while (at < keys.Count)
+                {
+                    Scene other;
+                    if (!map.TryGetValue(keys[at], out other) || !IsPinned(other)) break;
+                    at++;
+                }
+                keys.Insert(at, key);
+            }
+            store.Order = keys;
+            try { store.Write(); }
+            catch
+            {
+                if (savedIndex >= 0) item.Pinned = !pin;
+                else store.PinnedBuiltins = prevBuiltins;
+                store.Order = prevOrder;
+                throw;
+            }
             BuildCards();
             ApplySelectionVisual(true);
+        }
+
+        void Reorder(Scene dragged, Scene target, bool after)
+        {
+            if (dragged == null || target == null || ReferenceEquals(dragged, target)) return;
+            if (IsPinned(dragged) != IsPinned(target)) return;
+            var map = LibraryMap();
+            EnsureOrder(map);
+            string sourceKey = SceneKey(dragged);
+            string targetKey = SceneKey(target);
+            if (!map.ContainsKey(sourceKey) || !map.ContainsKey(targetKey)) return;
+            var prevOrder = new List<string>(store.Order);
+            var keys = store.Order;
+            keys.Remove(sourceKey);
+            int targetIndex = keys.IndexOf(targetKey);
+            if (targetIndex < 0) { store.Order = prevOrder; return; }
+            keys.Insert(after ? targetIndex + 1 : targetIndex, sourceKey);
+            try { store.Write(); }
+            catch { store.Order = prevOrder; throw; }
+            BuildCards();
+            ApplySelectionVisual(false);
         }
 
         void Rename(Scene item)

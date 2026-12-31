@@ -25,8 +25,9 @@ extension Library {
               let bytes = Self.decodeHTMLToUTF8(raw), bytes.count <= limit else {
             throw NSError(domain: "Luminous", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法读取该 HTML 文件（支持 UTF-8 / UTF-16 / GBK）。"])
         }
-        let scene = Scene(name: source.deletingPathExtension().lastPathComponent,
+        var scene = Scene(name: source.deletingPathExtension().lastPathComponent,
                           file: UUID().uuidString + ".html", effect: 0, strength: 0)
+        scene.id = UUID().uuidString
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         let destination = library.appendingPathComponent(scene.file)
         try bytes.write(to: destination, options: .atomic)
@@ -56,8 +57,9 @@ extension Library {
             let thumbURL = library.appendingPathComponent("\(id).thumb.jpg")
             VideoLayerView.extractThumbnail(from: destination, to: thumbURL)
         }
-        let scene = Scene(name: source.deletingPathExtension().lastPathComponent,
+        var scene = Scene(name: source.deletingPathExtension().lastPathComponent,
                           file: fileName, effect: 0, strength: 0)
+        scene.id = UUID().uuidString
         saved.append(scene)
         do { try write() } catch {
             saved.removeLast()
@@ -124,8 +126,9 @@ extension Library {
         let destDir = library.appendingPathComponent(id, isDirectory: true)
         try fm.copyItem(at: contentRoot, to: destDir)
 
-        let scene = Scene(name: source.deletingPathExtension().lastPathComponent,
+        var scene = Scene(name: source.deletingPathExtension().lastPathComponent,
                           file: "\(id)/index.html", effect: 0, strength: 0)
+        scene.id = UUID().uuidString
         saved.append(scene)
         do { try write() } catch {
             saved.removeLast()
