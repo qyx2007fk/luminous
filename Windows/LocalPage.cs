@@ -23,6 +23,7 @@ namespace Luminous
         static readonly object runtimeLock = new object();
         static string hostRuntimeDir;
         static string builtinRuntimeDir;
+        static string environmentFolderOverride;
 
         readonly string file;
         readonly int pageMode; // 0 = scene, 1 = video, 2 = photo
@@ -138,10 +139,20 @@ namespace Luminous
                     "--disable-background-networking --disable-sync --no-first-run " +
                     "--disable-background-timer-throttling --disable-backgrounding-occluded-windows " +
                     "--disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required");
+                string userDataFolder = string.IsNullOrEmpty(environmentFolderOverride)
+                    ? Path.Combine(Store.Folder, "WebView2")
+                    : environmentFolderOverride;
                 sharedEnvironment = CoreWebView2Environment.CreateAsync(
-                    null, Path.Combine(Store.Folder, "WebView2"), options);
+                    null, userDataFolder, options);
             }
             return sharedEnvironment;
+        }
+
+        // A separate process (Luminous.scr) must not race the editor for the
+        // same WebView2 user-data folder. Call once before creating any page.
+        public static void SetEnvironmentFolder(string folder)
+        {
+            environmentFolderOverride = folder;
         }
 
         void ResolveSceneMapping(out string sceneFolder, out string entryRel, out string singleFileOnly)

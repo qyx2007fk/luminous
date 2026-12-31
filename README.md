@@ -8,6 +8,8 @@ Luminous 在本机使用系统桌面图层播放壁纸。全部素材随应用�
 
 - **macOS & Windows 双端独立锁屏壁纸管理（v3.3 新增）**：支持将任意内置 WebGL/2.5D 动态壁纸、本地 4K 视频当前帧、静态照片或本地图片（`PNG / JPG / HEIC / WebP / TIFF / BMP`）一键设为系统锁屏壁纸，与 Luminous 动态桌面互不干扰；内置原生分辨率离屏净帧渲染（自动去除冻结时钟与音乐胶囊）、设置页「应用桌面时自动同步锁屏」开关，以及首次修改前自动备份（含 Windows 聚焦/幻灯片状态）与随时一键「还原原系统锁屏」。
 
+- **Windows 锁屏动态播放修复**：动态壁纸设为锁屏后不再只显示一张静帧——锁定 Windows 会话时会自动启用 `Luminous.scr` 安全屏保，在锁屏画面上按原生分辨率、全显示器播放完整 WebGL / 2.5D / 视频动画；纯鼠标移动后若安全屏保被 Windows 退出，指针停止约 1 秒会自动恢复动画，点击或按键则直接进入 Windows 锁屏/登录流程。系统原生登录界面仍保留高清静帧兜底。解锁、退出或崩溃恢复时自动还原用户原有屏保设置，静态壁纸与本地图片仍走原生 WinRT 锁屏接口。
+
 - **14 套精选内置动态壁纸（11 套视听美学旗舰 + 3 套桌面可玩「摸鱼小游戏」）**：
   1. **《雨窗·24时》**：WebGL 物理雨滴折射 + 24 小时现实昼夜光影变化 + 鼠标擦拭玻璃雾气。
   2. **《游墨·锦鲤水境》**：真实 2D 波动方程水面涟漪 + 24 节连续脊柱丝绸尾鳍与柔羽花纹精细锦鲤（沉稳慢游、划水起波、点击投喂）。
@@ -38,5 +40,5 @@ Luminous 在本机使用系统桌面图层播放壁纸。全部素材随应用�
 ## 实现与构建
 
 - macOS：`bash Mac/build.sh`（AppKit / AVFoundation / CoreAudio / Accelerate / WebKit）。
-- Windows：双击 `Install-Luminous.bat` 或运行 `.\Windows\Install.ps1` / `.\Windows\build.ps1`（WPF / WebView2 / WASAPI Loopback / Win11 26H2 原生分层桌面）。
+- Windows：双击 `Install-Luminous.bat` 或运行 `.\Windows\Install.ps1` / `.\Windows\build.ps1`（WPF / WebView2 / WASAPI Loopback / Win11 26H2 原生分层桌面）；构建与安装会同时生成 `Luminous.scr`，供锁屏动态播放使用。
 - 壁纸性能约束与验收方法：[docs/WALLPAPER_PERFORMANCE.md](docs/WALLPAPER_PERFORMANCE.md)

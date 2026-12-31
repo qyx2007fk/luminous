@@ -19,5 +19,6 @@ Get-ChildItem Assets -File | Where-Object { $_.Extension -in '.png','.jpg','.htm
 }
 & "$framework\csc.exe" @flags Windows\*.cs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+Copy-Item dist\Luminous.exe dist\Luminous.scr -Force
 Copy-Item Windows\WebView2\* dist -Recurse -Force
-Compress-Archive -Path dist\Luminous.exe,dist\*.dll,dist\runtimes,dist\LICENSE.txt,dist\NOTICE.txt -DestinationPath "dist\Luminous-$version-Windows.zip" -Force
+Compress-Archive -Path dist\Luminous.exe,dist\Luminous.scr,dist\*.dll,dist\runtimes,dist\LICENSE.txt,dist\NOTICE.txt -DestinationPath "dist\Luminous-$version-Windows.zip" -Force

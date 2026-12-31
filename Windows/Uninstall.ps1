@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$Silent,
     [switch]$RemoveUserData
 )
@@ -63,6 +63,51 @@ if ($procs) {
     Start-Sleep -Milliseconds 350
     Get-Process -Name 'Luminous' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 450
+}
+
+# Restore the user's original Windows screensaver if the dynamic lock screen
+# had armed Luminous.scr. The state file is readable as plain XML.
+$luminousDataDir = Join-Path $env:LOCALAPPDATA 'LuminousWallpaper'
+$lockStatePath = Join-Path $luminousDataDir 'LockScreen\state.xml'
+$lockMarkerPath = Join-Path $luminousDataDir 'LockScreen\screensaver.lock'
+if (Test-Path -LiteralPath $lockMarkerPath) {
+    Remove-Item -LiteralPath $lockMarkerPath -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path -LiteralPath $lockStatePath) {
+    try {
+        [xml]$lockState = Get-Content -LiteralPath $lockStatePath -Raw
+        $root = $lockState.LockScreenState
+        if ($root -and $root.OriginalScreenSaverCaptured -eq 'true') {
+            $desktopKey = 'HKCU:\Control Panel\Desktop'
+            New-Item -Path $desktopKey -Force | Out-Null
+            $originalPath = [string]$root.OriginalScreenSaverPath
+            if ([string]::IsNullOrEmpty($originalPath)) {
+                Remove-ItemProperty -Path $desktopKey -Name 'SCRNSAVE.EXE' -ErrorAction SilentlyContinue
+            } else {
+                Set-ItemProperty -Path $desktopKey -Name 'SCRNSAVE.EXE' -Value $originalPath -Type String
+            }
+            foreach ($pair in @(
+                @('ScreenSaveActive', $root.OriginalScreenSaveActive),
+                @('ScreenSaveTimeOut', $root.OriginalScreenSaveTimeOut),
+                @('ScreenSaverIsSecure', $root.OriginalScreenSaverIsSecure)
+            )) {
+                $name = [string]$pair[0]
+                $value = [string]$pair[1]
+                if ([string]::IsNullOrEmpty($value) -or $value -eq '-1') {
+                    Remove-ItemProperty -Path $desktopKey -Name $name -ErrorAction SilentlyContinue
+                } else {
+                    Set-ItemProperty -Path $desktopKey -Name $name -Value $value -Type String
+                }
+            }
+            # Let the running shell drop the temporary screensaver values.
+            try {
+                Add-Type -Namespace LuminousUninstall -Name NativeDeskSettings -MemberDefinition @'
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SendNotifyMessage(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);
+'@ -ErrorAction SilentlyContinue
+                [LuminousUninstall.NativeDeskSettings]::SendNotifyMessage([IntPtr]0xffff, 0x001A, [IntPtr]::Zero, 'Control Panel\Desktop') | Out-Null
+            } catch { }
+        }
+    } catch { }
 }
 
 # Remove shortcuts

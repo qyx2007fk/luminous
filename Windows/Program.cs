@@ -162,6 +162,10 @@ namespace Luminous
                 WindowTheme.ApplyDarkTitleBar(this);
             };
             Loaded += (o, e) => {
+                // A previous process may have exited while the workstation was
+                // locked, leaving our secure screensaver armed. Starting the
+                // editor happens on an unlocked desktop, so release it here.
+                LockScreenManager.Shared.OnSessionUnlocked();
                 bool restored = false;
                 if (active != null && store.Settings.RestoreOnLaunch)
                 {
@@ -239,6 +243,8 @@ namespace Luminous
             bool running = attached && !store.Paused;
             string status = !attached ? "未应用" : store.Paused ? "已暂停" : "运行中";
             string lockName = LockScreenManager.Shared.CurrentName;
+            if (!string.IsNullOrEmpty(lockName) && LockScreenManager.Shared.IsDynamicLockScreen)
+                lockName += "（动态）";
             bool canSetDesktopLock = store.Active != null;
             bool canRestoreLock = LockScreenManager.Shared.CanRestore;
             TrayMenu menu = null;
@@ -851,7 +857,8 @@ namespace Luminous
             {
                 string title = await LockScreenManager.Shared.ApplySceneAsync(scene.Copy(), liveView, previewView);
                 if (exiting || title == null) return;
-                FlashStatus(prefix + "  ·  " + title, 3.5);
+                FlashStatus(prefix + "  ·  " + title
+                    + (scene.Dynamic ? "（动态锁屏）" : ""), 3.5);
             }
             catch (Exception ex)
             {
@@ -871,9 +878,12 @@ namespace Luminous
                 return;
             }
             var anchor = Get<Button>("LockScreen");
+            string lockName = LockScreenManager.Shared.CurrentName;
+            if (!string.IsNullOrEmpty(lockName) && LockScreenManager.Shared.IsDynamicLockScreen)
+                lockName += "（动态）";
             LockScreenMenu menu = null;
             menu = new LockScreenMenu(this,
-                LockScreenManager.Shared.CurrentName,
+                lockName,
                 LockScreenManager.Shared.CanRestore,
                 () => Run(SetDraftAsLockScreen),
                 () => Run(PickImageForLockScreen),
@@ -1020,8 +1030,16 @@ namespace Luminous
         void SessionChanged(object sender, SessionSwitchEventArgs e)
         {
             Dispatcher.BeginInvoke(new Action(() => {
-                if (e.Reason == SessionSwitchReason.SessionLock) locked = true;
-                if (e.Reason == SessionSwitchReason.SessionUnlock) locked = false;
+                if (e.Reason == SessionSwitchReason.SessionLock)
+                {
+                    locked = true;
+                    LockScreenManager.Shared.OnSessionLocked();
+                }
+                if (e.Reason == SessionSwitchReason.SessionUnlock)
+                {
+                    locked = false;
+                    LockScreenManager.Shared.OnSessionUnlocked();
+                }
                 Refresh();
             }));
         }
@@ -1062,6 +1080,7 @@ namespace Luminous
             visibilityWatch.Stop();
             statusNoticeTimer.Stop();
             LockScreenManager.Shared.CancelActive();
+            LockScreenManager.Shared.OnSessionUnlocked();
             if (audioEngine != null) audioEngine.Dispose();
             if (mediaEngine != null) mediaEngine.Dispose();
             if (fullscreenMonitor != null) fullscreenMonitor.Dispose();
@@ -1081,6 +1100,18 @@ namespace Luminous
         [STAThread]
         public static void Main(string[] args)
         {
+            // Luminous.scr runs this same executable with /s. Handle it before
+            // the editor's single-instance mutex so the locked-session
+            // animation can coexist with the tray editor.
+            string invocation = ScreensaverHost.InvocationMode(args);
+            if (string.Equals(invocation, "s", StringComparison.OrdinalIgnoreCase))
+            {
+                ScreensaverHost.Run();
+                return;
+            }
+            if (string.Equals(invocation, "p", StringComparison.OrdinalIgnoreCase))
+                return;
+
             bool background = args != null && args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
             bool first;
             using (var mutex = new Mutex(true, "Local\\LumaWallpaper", out first))

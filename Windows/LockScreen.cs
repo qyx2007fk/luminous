@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -28,6 +29,18 @@ namespace Luminous
         public int OriginalSlideshowEnabled = -1;
         public string CurrentFile;
         public string CurrentName;
+        // Windows cannot animate the native LogonUI lock-screen image. When the
+        // lock-screen wallpaper is a dynamic scene we mirror it onto the lock
+        // screen with a short secure screensaver that Windows itself launches
+        // above LockApp. The scene is kept here so Luminous.scr (a separate
+        // process) can rebuild the exact animation after a Win+L.
+        public bool DynamicLockScreen;
+        public Scene CurrentScene;
+        public bool OriginalScreenSaverCaptured;
+        public string OriginalScreenSaverPath;
+        public int OriginalScreenSaveActive = -1;
+        public int OriginalScreenSaveTimeOut = -1;
+        public int OriginalScreenSaverIsSecure = -1;
     }
 
     // Independent Windows 10 / 11 lock screen wallpaper manager. Uses WinRT
@@ -38,17 +51,26 @@ namespace Luminous
     // HTML/packages, 2.5D vivified photos, videos, static photos, local images).
     sealed class LockScreenManager
     {
-        public static readonly LockScreenManager Shared = new LockScreenManager();
-
+        // Keep every static dependency above Shared: C# runs static field
+        // initializers in textual order, so Shared must be constructed only
+        // after StateSerializer and the log gate exist.
         static readonly XmlSerializer StateSerializer = new XmlSerializer(typeof(LockScreenState));
         const string ContentDeliveryKey = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
         const string LockScreenRegKey = @"Software\Microsoft\Windows\CurrentVersion\Lock Screen";
         const string PersonalizationPolicyKey = @"SOFTWARE\Policies\Microsoft\Windows\Personalization";
         const string OriginalBackupName = "original_backup.img";
+        const string DesktopRegKey = @"Control Panel\Desktop";
+        const string ScreensaverMarkerName = "screensaver.lock";
+        const string ScreensaverStartedName = "screensaver.started";
+        const string ScreensaverExitName = "screensaver.exit";
+        const string DynamicLogName = "dynamic.log";
         const long MaxBackupBytes = 64L * 1024 * 1024;
+        static readonly object DynamicLogGate = new object();
+        public static readonly LockScreenManager Shared = new LockScreenManager();
 
         LockScreenState state;
         int activeToken;
+        int monitorToken;
         OffscreenWebCapturer activeCapturer;
 
         public string Folder
@@ -85,6 +107,107 @@ namespace Luminous
             }
         }
 
+        // The animation is only enabled when the current lock-screen selection
+        // is a dynamic scene and the locked-session marker still belongs to a
+        // live Luminous process. Luminous.scr uses these checks so a stale
+        // marker can never turn into an always-on screensaver.
+        public bool IsDynamicLockScreen
+        {
+            get
+            {
+                return state != null && state.DynamicLockScreen
+                    && SceneAvailable(state.CurrentScene);
+            }
+        }
+
+        public Scene CurrentDynamicScene
+        {
+            get { return state == null || state.CurrentScene == null ? null : state.CurrentScene.Copy(); }
+        }
+
+        public string ScreensaverPath
+        {
+            get
+            {
+                string exe = Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(exe)) return null;
+                string dir = Path.GetDirectoryName(exe);
+                return string.IsNullOrEmpty(dir) ? null : Path.Combine(dir, "Luminous.scr");
+            }
+        }
+
+        public bool IsScreensaverActive
+        {
+            get
+            {
+                if (!IsDynamicLockScreen) return false;
+                string marker = Path.Combine(Folder, ScreensaverMarkerName);
+                try
+                {
+                    if (!File.Exists(marker)) return false;
+                    string[] parts = File.ReadAllText(marker).Split(new[] { '\r', '\n' },
+                        StringSplitOptions.RemoveEmptyEntries);
+                    int pid;
+                    if (parts.Length == 0 || !int.TryParse(parts[0].Trim(), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out pid) || pid <= 0) return false;
+                    if (pid == Process.GetCurrentProcess().Id) return false;
+                    using (var process = Process.GetProcessById(pid))
+                    {
+                        if (process.HasExited) return false;
+                        string expected = parts.Length > 1 ? parts[1].Trim() : "Luminous";
+                        return string.Equals(process.ProcessName, expected, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+                catch (Exception) { return false; }
+            }
+        }
+
+        public bool HasPendingScreenSaverRestore
+        {
+            get { return state != null && state.OriginalScreenSaverCaptured; }
+        }
+
+        // Always-on, tiny lifecycle log for the dynamic lock screen. The
+        // screensaver process is started by Windows, so relying on an
+        // environment-gated diagnostic would hide exactly the events needed
+        // to tell why a lock screen stayed static.
+        public static void Note(string message)
+        {
+            try
+            {
+                string folder = Path.Combine(Store.Folder, "LockScreen");
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, DynamicLogName);
+                lock (DynamicLogGate)
+                {
+                    try
+                    {
+                        if (File.Exists(path) && new FileInfo(path).Length > 128 * 1024) File.Delete(path);
+                    }
+                    catch (Exception) { }
+                    File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)
+                        + " [" + Process.GetCurrentProcess().Id + "] " + message + Environment.NewLine);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static bool SceneAvailable(Scene scene)
+        {
+            if (scene == null || !scene.IsValid()) return false;
+            if (Images.Builtins.Exists(item => item.FileName == scene.FileName)) return true;
+            try
+            {
+                if (scene.Package)
+                {
+                    string id = scene.FileName.Substring(0, scene.FileName.IndexOf('/'));
+                    return File.Exists(Path.Combine(Store.Folder, id, "index.html"));
+                }
+                return File.Exists(Path.Combine(Store.Folder, scene.FileName));
+            }
+            catch (Exception) { return false; }
+        }
+
         LockScreenManager()
         {
             state = ReadState();
@@ -104,6 +227,7 @@ namespace Luminous
             catch (Exception ex)
             {
                 Diag.Log("lockscreen", "ReadState failed: " + ex.Message);
+                Note("ReadState failed: " + ex);
                 return new LockScreenState();
             }
         }
@@ -208,7 +332,7 @@ namespace Luminous
                 throw new InvalidDataException("无法读取所选图片文件，请选择 PNG / JPG / BMP / TIFF / WebP 图片。");
 
             BitmapSource flat = FlattenOpaque(loaded) ?? loaded;
-            await ApplyBitmapInternalAsync(flat, label, token);
+            await ApplyBitmapInternalAsync(flat, label, token, null);
             return token == activeToken ? label : null;
         }
 
@@ -239,7 +363,7 @@ namespace Luminous
                     throw new InvalidDataException("无法读取静态壁纸原图，请确认文件存在且未损坏。");
 
                 BitmapSource composed = ComposeSceneImage(raw, scene, targetW, targetH, false) ?? raw;
-                await ApplyBitmapInternalAsync(composed, displayName, token);
+                await ApplyBitmapInternalAsync(composed, displayName, token, null);
                 return token == activeToken ? displayName : null;
             }
 
@@ -330,14 +454,21 @@ namespace Luminous
             int outW = chosen.PixelWidth > 0 ? chosen.PixelWidth : targetW;
             int outH = chosen.PixelHeight > 0 ? chosen.PixelHeight : targetH;
             BitmapSource finalImg = ComposeSceneImage(chosen, scene, outW, outH, applyVideoFilters) ?? chosen;
-            await ApplyBitmapInternalAsync(finalImg, displayName, token);
+            await ApplyBitmapInternalAsync(finalImg, displayName, token, scene.Dynamic ? scene : null);
             return token == activeToken ? displayName : null;
         }
 
-        async Task ApplyBitmapInternalAsync(BitmapSource image, string displayName, int token)
+        async Task ApplyBitmapInternalAsync(BitmapSource image, string displayName, int token, Scene dynamicScene)
         {
             if (image == null) throw new ArgumentNullException("image");
             if (image.CanFreeze && !image.IsFrozen) image.Freeze();
+
+            // A dynamic lock screen is played by Luminous.scr above the native
+            // lock screen. Make sure that companion executable is in place
+            // before the first Win+L, otherwise the native image would stay
+            // static after the scene was accepted.
+            if (dynamicScene != null && EnsureScreensaverFile() == null)
+                throw new InvalidOperationException("无法准备动态锁屏组件（Luminous.scr）。请确认安装目录可写后重试。");
 
             await Task.Run(() => {
                 if (token != activeToken) return;
@@ -387,9 +518,18 @@ namespace Luminous
 
                 state.CurrentFile = fileName;
                 state.CurrentName = displayName;
+                state.DynamicLockScreen = dynamicScene != null;
+                state.CurrentScene = dynamicScene == null ? null : dynamicScene.Copy();
                 SaveState();
                 CleanupOldLockFiles(fileName);
             });
+
+            // Switching back to a static lock screen (or a local image) should
+            // release any secure screensaver we registered earlier. Applying a
+            // dynamic scene happens while the editor is visible, so the lock
+            // screen is not active here and the registration will be created
+            // again by OnSessionLocked().
+            if (dynamicScene == null) RestoreOriginalScreenSaver();
         }
 
         public async Task RestoreOriginalAsync()
@@ -453,6 +593,7 @@ namespace Luminous
                     throw new InvalidOperationException("原始系统锁屏文件已不存在，请在「Windows 设置 → 个性化 → 锁屏界面」中重新选择。");
                 }
 
+                RestoreOriginalScreenSaver();
                 state = new LockScreenState();
                 SaveState();
                 CleanupOldLockFiles(null);
@@ -463,6 +604,469 @@ namespace Luminous
                 }
                 catch (Exception) { }
             });
+        }
+
+        // Creates/refreshes the Luminous.scr companion next to Luminous.exe.
+        // The screensaver has to sit beside the WebView2 assemblies, so the
+        // user-writable installation directory is the right home for it.
+        public string EnsureScreensaverFile()
+        {
+            try
+            {
+                string exe = Assembly.GetExecutingAssembly().Location;
+                string dest = ScreensaverPath;
+                if (string.IsNullOrEmpty(exe) || string.IsNullOrEmpty(dest) || !File.Exists(exe)) return null;
+                string fullExe = Path.GetFullPath(exe);
+                string fullDest = Path.GetFullPath(dest);
+                if (string.Equals(fullExe, fullDest, StringComparison.OrdinalIgnoreCase))
+                    return File.Exists(fullDest) ? fullDest : null;
+
+                var source = new FileInfo(fullExe);
+                var target = new FileInfo(fullDest);
+                if (!target.Exists || target.Length != source.Length
+                    || target.LastWriteTimeUtc < source.LastWriteTimeUtc)
+                {
+                    string dir = Path.GetDirectoryName(fullDest);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    string tmp = fullDest + ".tmp";
+                    File.Copy(fullExe, tmp, true);
+                    if (File.Exists(fullDest)) File.Replace(tmp, fullDest, null);
+                    else File.Move(tmp, fullDest);
+                }
+                return File.Exists(fullDest) ? fullDest : null;
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("lockscreen", "EnsureScreensaverFile failed: " + ex.Message);
+                return null;
+            }
+        }
+
+        // Luminous.scr is launched by Windows after Win+L once the user session
+        // is locked. Registering it only for the locked interval keeps the
+        // user's own screensaver intact while the desktop is in use.
+        public void OnSessionLocked()
+        {
+            try
+            {
+                Note("session locked: dynamic=" + IsDynamicLockScreen);
+                if (!IsDynamicLockScreen) return;
+                string scr = EnsureScreensaverFile();
+                if (string.IsNullOrEmpty(scr))
+                {
+                    Diag.Log("lockscreen", "Dynamic lock screen skipped: Luminous.scr is unavailable.");
+                    Note("skipped: Luminous.scr is unavailable");
+                    return;
+                }
+
+                if (!state.OriginalScreenSaverCaptured)
+                {
+                    state.OriginalScreenSaverPath = ReadRegistryString(DesktopRegKey, "SCRNSAVE.EXE");
+                    state.OriginalScreenSaveActive = ReadRegistryStringInt(DesktopRegKey, "ScreenSaveActive", -1);
+                    state.OriginalScreenSaveTimeOut = ReadRegistryStringInt(DesktopRegKey, "ScreenSaveTimeOut", -1);
+                    state.OriginalScreenSaverIsSecure = ReadRegistryStringInt(DesktopRegKey, "ScreenSaverIsSecure", -1);
+                    state.OriginalScreenSaverCaptured = true;
+                    SaveState();
+                }
+
+                Directory.CreateDirectory(Folder);
+                try
+                {
+                    string started = Path.Combine(Folder, ScreensaverStartedName);
+                    if (File.Exists(started)) File.Delete(started);
+                    string exit = Path.Combine(Folder, ScreensaverExitName);
+                    if (File.Exists(exit)) File.Delete(exit);
+                }
+                catch (Exception) { }
+                string marker = Path.Combine(Folder, ScreensaverMarkerName);
+                string tmp = marker + ".tmp";
+                var current = Process.GetCurrentProcess();
+                File.WriteAllText(tmp, current.Id.ToString(CultureInfo.InvariantCulture)
+                    + "\n" + current.ProcessName);
+                if (File.Exists(marker)) File.Replace(tmp, marker, null);
+                else File.Move(tmp, marker);
+
+                WriteRegistryString(DesktopRegKey, "SCRNSAVE.EXE", scr);
+                WriteRegistryString(DesktopRegKey, "ScreenSaverIsSecure", "1");
+                WriteRegistryString(DesktopRegKey, "ScreenSaveActive", "1");
+                // Keep the user's original ScreenSaveTimeOut. We force the
+                // screensaver immediately below, so there is no need to turn
+                // the lock screen into a 2-second idle timer (which would keep
+                // re-covering the sign-in prompt after every key press).
+                NotifyDesktopSettingsChanged();
+                Note("armed: scr=" + scr + " originalCaptured=" + state.OriginalScreenSaverCaptured);
+                StartLockMonitor();
+                Diag.Log("lockscreen", "Dynamic lock screen armed: " + scr);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("lockscreen", "OnSessionLocked failed: " + ex.Message);
+                Note("OnSessionLocked failed: " + ex.Message);
+                try { RestoreOriginalScreenSaver(); } catch (Exception) { }
+            }
+        }
+
+        public void OnSessionUnlocked()
+        {
+            RestoreOriginalScreenSaver();
+        }
+
+        // Restores the exact screensaver configuration captured before the
+        // first dynamic lock screen, and removes the locked-session marker so
+        // any Luminous.scr instance exits immediately.
+        public void RestoreOriginalScreenSaver()
+        {
+            try
+            {
+                Interlocked.Increment(ref monitorToken);
+                string marker = Path.Combine(Folder, ScreensaverMarkerName);
+                if (File.Exists(marker))
+                {
+                    try { File.Delete(marker); } catch (Exception) { }
+                }
+                string started = Path.Combine(Folder, ScreensaverStartedName);
+                if (File.Exists(started))
+                {
+                    try { File.Delete(started); } catch (Exception) { }
+                }
+                string exit = Path.Combine(Folder, ScreensaverExitName);
+                if (File.Exists(exit))
+                {
+                    try { File.Delete(exit); } catch (Exception) { }
+                }
+                if (state == null || !state.OriginalScreenSaverCaptured) return;
+
+                RestoreRegistryString(DesktopRegKey, "SCRNSAVE.EXE", state.OriginalScreenSaverPath);
+                RestoreRegistryIntString(DesktopRegKey, "ScreenSaveActive", state.OriginalScreenSaveActive);
+                RestoreRegistryIntString(DesktopRegKey, "ScreenSaveTimeOut", state.OriginalScreenSaveTimeOut);
+                RestoreRegistryIntString(DesktopRegKey, "ScreenSaverIsSecure", state.OriginalScreenSaverIsSecure);
+                NotifyDesktopSettingsChanged();
+
+                state.OriginalScreenSaverCaptured = false;
+                state.OriginalScreenSaverPath = null;
+                state.OriginalScreenSaveActive = -1;
+                state.OriginalScreenSaveTimeOut = -1;
+                state.OriginalScreenSaverIsSecure = -1;
+                SaveState();
+                Diag.Log("lockscreen", "Original screensaver settings restored.");
+                Note("original screensaver settings restored");
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("lockscreen", "RestoreOriginalScreenSaver failed: " + ex.Message);
+            }
+        }
+
+        static string ReadRegistryString(string subKey, string valueName)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(subKey, false))
+                {
+                    if (key == null) return null;
+                    object value = key.GetValue(valueName);
+                    return value == null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        static int ReadRegistryStringInt(string subKey, string valueName, int fallback)
+        {
+            string raw = ReadRegistryString(subKey, valueName);
+            int value;
+            return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) ? value : fallback;
+        }
+
+        static bool WriteRegistryString(string subKey, string valueName, string value)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(subKey))
+                {
+                    if (key == null) return false;
+                    key.SetValue(valueName, value, RegistryValueKind.String);
+                    return true;
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
+        static void DeleteRegistryValue(string subKey, string valueName)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(subKey, true))
+                {
+                    if (key != null) key.DeleteValue(valueName, false);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static void RestoreRegistryString(string subKey, string valueName, string original)
+        {
+            if (original == null) DeleteRegistryValue(subKey, valueName);
+            else WriteRegistryString(subKey, valueName, original);
+        }
+
+        static void RestoreRegistryIntString(string subKey, string valueName, int original)
+        {
+            if (original < 0) DeleteRegistryValue(subKey, valueName);
+            else WriteRegistryString(subKey, valueName, original.ToString(CultureInfo.InvariantCulture));
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct LastInputInfo
+        {
+            public uint Size;
+            public uint Tick;
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr FindWindow(string className, string windowTitle);
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
+            IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool SendNotifyMessage(IntPtr window, uint message, IntPtr wParam, string lParam);
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SendNotifyMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")]
+        static extern bool GetLastInputInfo(ref LastInputInfo info);
+        [DllImport("kernel32.dll")]
+        static extern uint GetTickCount();
+
+        const uint WmSysCommand = 0x0112;
+        const uint ScScreenSave = 0xF140;
+        const uint WmSettingChange = 0x001A;
+        const uint SmtoAbortIfHung = 0x0002;
+        static readonly IntPtr HwndBroadcast = new IntPtr(0xffff);
+
+        static void NotifyDesktopSettingsChanged()
+        {
+            try
+            {
+                SendNotifyMessage(HwndBroadcast, WmSettingChange, IntPtr.Zero, "Control Panel\\Desktop");
+            }
+            catch (Exception) { }
+        }
+
+        static uint LastInputTick()
+        {
+            try
+            {
+                var info = new LastInputInfo { Size = (uint)Marshal.SizeOf(typeof(LastInputInfo)) };
+                return GetLastInputInfo(ref info) ? info.Tick : 0u;
+            }
+            catch (Exception) { return 0u; }
+        }
+
+        // Windows does not reliably honor the idle screensaver timer while the
+        // LockApp lock screen is up. Send SC_SCREENSAVE to the shell directly,
+        // exactly like ZoomIt's secure break timer: it starts Luminous.scr on
+        // the ScreenSaver desktop, above the lock screen.
+        static bool TriggerScreenSaver()
+        {
+            try
+            {
+                IntPtr shell = GetShellWindow();
+                if (shell == IntPtr.Zero) shell = FindWindow("Progman", null);
+                if (shell == IntPtr.Zero)
+                {
+                    Note("trigger failed: Progman not found");
+                    return false;
+                }
+                IntPtr result;
+                IntPtr sent = SendMessageTimeout(shell, WmSysCommand, new IntPtr(ScScreenSave),
+                    IntPtr.Zero, SmtoAbortIfHung, 2500, out result);
+                Note("SC_SCREENSAVE -> 0x" + shell.ToInt64().ToString("X") + " ok=" + (sent != IntPtr.Zero)
+                    + " result=" + result.ToInt64() + " err=" + Marshal.GetLastWin32Error());
+                if (sent == IntPtr.Zero)
+                {
+                    SendNotifyMessage(HwndBroadcast, WmSysCommand, new IntPtr(ScScreenSave), IntPtr.Zero);
+                    Note("SC_SCREENSAVE broadcast fallback sent");
+                }
+                return sent != IntPtr.Zero;
+            }
+            catch (Exception ex)
+            {
+                Note("trigger failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        static bool StartedProcessAlive(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return false;
+                string[] parts = File.ReadAllText(path).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                int pid;
+                if (parts.Length == 0 || !int.TryParse(parts[0].Trim(), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out pid) || pid <= 0) return false;
+                if (pid == Process.GetCurrentProcess().Id) return false;
+                using (var process = Process.GetProcessById(pid))
+                {
+                    if (process.HasExited) return false;
+                    string expected = parts.Length > 1 ? parts[1].Trim() : "Luminous";
+                    return string.Equals(process.ProcessName, expected, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
+        static uint IdleMilliseconds()
+        {
+            uint last = LastInputTick();
+            if (last == 0) return 0;
+            return unchecked(GetTickCount() - last);
+        }
+
+        static bool HasLogonUi()
+        {
+            try { return Process.GetProcessesByName("LogonUI").Length > 0; }
+            catch (Exception) { return false; }
+        }
+
+        // Keeps the dynamic lock screen armed for the whole locked interval:
+        // the initial trigger runs after the lock transition settles, and a
+        // mouse-only dismissal is followed by one automatic re-trigger once
+        // the pointer stops. Clicks and keys never auto-resume, so the sign-in
+        // prompt is not covered.
+        void StartLockMonitor()
+        {
+            try
+            {
+                int token = Interlocked.Increment(ref monitorToken);
+                string marker = Path.Combine(Folder, ScreensaverMarkerName);
+                string started = Path.Combine(Folder, ScreensaverStartedName);
+                string exit = Path.Combine(Folder, ScreensaverExitName);
+                uint lockTick = GetTickCount();
+                bool logonUiAtLock = HasLogonUi();
+                Note("lock monitor started: logonUI=" + logonUiAtLock);
+                Task.Run(async () => {
+                    string lastPhase = null;
+                    uint lastTrigger = 0;
+                    uint initialInput = 0;
+                    bool initialSent = false;
+                    int initialAttempts = 0;
+                    uint handledExitTick = 0;
+                    bool extraInputAfterMouseExit = false;
+                    try
+                    {
+                        while (Volatile.Read(ref monitorToken) == token && File.Exists(marker))
+                        {
+                            uint now = GetTickCount();
+                            bool running = StartedProcessAlive(started);
+                            if (!running && File.Exists(started))
+                            {
+                                try { File.Delete(started); } catch (Exception) { }
+                            }
+                            if (running)
+                            {
+                                if (lastPhase != "saver")
+                                {
+                                    Note("lock monitor phase=saver");
+                                    lastPhase = "saver";
+                                }
+                                await Task.Delay(140);
+                                continue;
+                            }
+
+                            string exitInfo = null;
+                            try { if (File.Exists(exit)) exitInfo = File.ReadAllText(exit).Trim(); }
+                            catch (Exception) { }
+                            string exitReason = null;
+                            uint exitTick = 0;
+                            if (!string.IsNullOrEmpty(exitInfo))
+                            {
+                                string[] parts = exitInfo.Split('|');
+                                exitReason = parts[0];
+                                if (parts.Length > 1)
+                                    uint.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out exitTick);
+                            }
+                            if (exitTick != handledExitTick)
+                            {
+                                handledExitTick = exitTick;
+                                extraInputAfterMouseExit = false;
+                                Note("screensaver exit observed: reason=" + (exitReason ?? "none") + " tick=" + exitTick);
+                            }
+
+                            uint lastTick = LastInputTick();
+                            uint idle = IdleMilliseconds();
+                            bool cooled = lastTrigger == 0 || unchecked(now - lastTrigger) >= 900;
+                            bool signInVisible = false;
+                            if (exitReason == "mouse")
+                            {
+                                if (exitTick != 0 && lastTick != exitTick)
+                                {
+                                    if (!extraInputAfterMouseExit)
+                                        Note("auto-resume suppressed: additional input after mouse dismissal");
+                                    extraInputAfterMouseExit = true;
+                                }
+                                if (!extraInputAfterMouseExit && !logonUiAtLock && HasLogonUi())
+                                    signInVisible = true;
+                            }
+
+                            string phase = exitReason == null ? "waiting"
+                                : exitReason == "mouse" ? (signInVisible ? "mouse/signin"
+                                    : extraInputAfterMouseExit ? "mouse/suppressed" : "mouse/pending")
+                                : "other";
+                            if (phase != lastPhase)
+                            {
+                                Note("lock monitor phase=" + phase);
+                                lastPhase = phase;
+                            }
+
+                            bool canTrigger = false;
+                            if (!initialSent)
+                            {
+                                canTrigger = unchecked(now - lockTick) >= 550;
+                            }
+                            else if (exitReason == "mouse")
+                            {
+                                if (!signInVisible && !extraInputAfterMouseExit && idle >= 1000 && cooled)
+                                    canTrigger = true;
+                            }
+                            else if (exitReason == null && initialAttempts < 2)
+                            {
+                                canTrigger = cooled && lastTick == initialInput
+                                    && unchecked(now - lastTrigger) >= 1500;
+                            }
+
+                            if (canTrigger)
+                            {
+                                Note("triggering screensaver: initial=" + !initialSent + " reason="
+                                    + (exitReason ?? "none") + " idle=" + idle + "ms logonUI=" + HasLogonUi());
+                                TriggerScreenSaver();
+                                lastTrigger = GetTickCount();
+                                if (!initialSent)
+                                {
+                                    initialSent = true;
+                                    initialAttempts = 1;
+                                    initialInput = LastInputTick();
+                                }
+                                else initialAttempts++;
+                                await Task.Delay(450);
+                                continue;
+                            }
+                            await Task.Delay(150);
+                        }
+                        Note("lock monitor stopped");
+                    }
+                    catch (Exception ex)
+                    {
+                        Note("lock monitor failed: " + ex.Message);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Note("lock monitor scheduling failed: " + ex.Message);
+            }
         }
 
         void CaptureOriginalIfNeeded()
