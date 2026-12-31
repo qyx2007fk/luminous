@@ -664,36 +664,9 @@ namespace Luminous
 
         void UpdateInspectorCopy()
         {
-            string title, hint;
-            if (tab == 0)
-            {
-                title = "场景选项";
-                if (draft == null) hint = "从左侧选择一张壁纸开始";
-                else if (draft.VivifiedPhoto && (currentSchema == null || currentSchema.Controls.Count == 0))
-                    hint = "正在载入专属选项，或可切回静态图片模式";
-                else if (draft.StaticPhoto && !draft.VivifiedPhoto)
-                    hint = "为静态照片加入景深、光线与动态层次";
-                else if (currentSchema != null && currentSchema.Controls.Count > 0)
-                    hint = "这份壁纸的专属设置，改动会实时呈现在预览中";
-                else hint = "切换到「动效」「鼠标」或「光照」，继续调整画面气质";
-            }
-            else if (tab == 1)
-            {
-                title = "氛围动效";
-                hint = "选择粒子效果，再用滑杆调整速度与强度";
-            }
-            else if (tab == 2)
-            {
-                title = "鼠标交互";
-                hint = "决定指针在画面中留下怎样的轨迹与视角反馈";
-            }
-            else
-            {
-                title = "光照氛围";
-                hint = "调整整体明暗，点选画面中的光源后继续编辑";
-            }
+            string title = tab == 0 ? "场景选项" : tab == 1 ? "氛围动效"
+                : tab == 2 ? "鼠标交互" : "光照氛围";
             Get<TextBlock>("PanelTitle").Text = title;
-            Get<TextBlock>("PanelHint").Text = hint;
         }
 
         void ScheduleWorkspaceFit()

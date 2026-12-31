@@ -16,7 +16,6 @@ let railColor = NSColor(srgbRed: 0.051, green: 0.078, blue: 0.114, alpha: 1)
 let cardColor = NSColor(srgbRed: 0.094, green: 0.137, blue: 0.184, alpha: 1)
 let inspectorColor = NSColor(srgbRed: 0.059, green: 0.09, blue: 0.133, alpha: 1)
 let statusColor = NSColor(srgbRed: 0.067, green: 0.102, blue: 0.145, alpha: 1)
-let hintColor = NSColor(srgbRed: 0.51, green: 0.58, blue: 0.667, alpha: 1)
 
 class Surface: NSView {
     override var isFlipped: Bool { true }
@@ -119,7 +118,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var name: NSTextField!
     var titleMeta: NSTextField!
     var panelTitle: NSTextField!
-    var panelHint: NSTextField!
     var libraryMeta: NSTextField!
     var applyState: NSTextField!
     var status: NSTextField!
@@ -293,7 +291,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         inspector.layer!.borderWidth = 1
         root.addSubview(inspector)
         panelTitle = root.label("场景选项", NSRect(x: 443, y: 382, width: 60, height: 20), 13, textPrimary, .semibold)
-        panelHint = root.label("", NSRect(x: 519, y: 383, width: 340, height: 18), 11.5, hintColor, .regular)
         schemaScroll.drawsBackground = false
         schemaScroll.hasVerticalScroller = true
         schemaScroll.scrollerStyle = .overlay
@@ -481,8 +478,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let inspectorTop = titleTop + 54
         inspector.frame = NSRect(x: m.rx, y: inspectorTop, width: m.rw, height: inspectorH)
         panelTitle.frame = NSRect(x: m.rx + 16, y: inspectorTop + 9, width: 60, height: 19)
-        panelHint.frame = NSRect(x: m.rx + 86, y: inspectorTop + 10,
-                                 width: max(80, m.rw - 102), height: 18)
         schemaScroll.frame = NSRect(x: m.rx + 14, y: inspectorTop + 32, width: m.rw - 28,
                                     height: max(1, inspectorH - 44))
         if tab == 0 {
@@ -818,32 +813,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func updateInspectorCopy() {
         guard panelTitle != nil else { return }
-        let title: String
-        let hint: String
-        switch tab {
-        case 0:
-            title = "场景选项"
-            if draft.isVivifiedPhoto && currentSchema.controls.isEmpty {
-                hint = "正在载入专属选项，或可切回静态图片模式"
-            } else if draft.isStaticPhoto && !draft.isVivifiedPhoto {
-                hint = "为静态照片加入景深、光线与动态层次"
-            } else if !currentSchema.controls.isEmpty {
-                hint = "这份壁纸的专属设置，改动会实时呈现在预览中"
-            } else {
-                hint = "切换到「动效」「鼠标」或「光照」，继续调整画面气质"
-            }
-        case 1:
-            title = "氛围动效"
-            hint = "选择粒子效果，再用滑杆调整速度与强度"
-        case 2:
-            title = "鼠标交互"
-            hint = "决定指针在画面中留下怎样的轨迹与视角反馈"
-        default:
-            title = "光照氛围"
-            hint = "调整整体明暗，点选画面中的光源后继续编辑"
-        }
-        panelTitle.stringValue = title
-        panelHint.stringValue = hint
+        panelTitle.stringValue = tab == 0 ? "场景选项" : tab == 1 ? "氛围动效"
+            : tab == 2 ? "鼠标交互" : "光照氛围"
     }
 
     @objc func schemaToggleClicked(_ sender: Pill) {

@@ -353,12 +353,8 @@
                             <RowDefinition Height="26"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Name="PanelTitle" FontSize="13" FontWeight="SemiBold"
-                                       Foreground="#EEF4FA" VerticalAlignment="Center"/>
-                            <TextBlock Name="PanelHint" Margin="10,0,0,0" FontSize="11.5" Foreground="#8294AA"
-                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                        </StackPanel>
+                        <TextBlock Name="PanelTitle" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="#EEF4FA" VerticalAlignment="Center"/>
                         <ScrollViewer Name="SchemaScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" Focusable="False">
                             <StackPanel Name="SchemaPanel"/>
