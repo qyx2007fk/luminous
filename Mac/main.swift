@@ -132,6 +132,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var saveBtn: Pill!
     var lockBtn: Pill!
     var applyBtn: Pill!
+    var fullscreenBtn: Pill!
+    var exitFullscreenBtn: Pill!
+    var previewFullscreen = false
+    var fullscreenHiddenViews = [NSView]()
+    var fullscreenKeyMonitor: Any?
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var trayPause: NSMenuItem!
     var trayLockStatus: NSMenuItem!
@@ -320,6 +325,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         saveBtn = button("保存副本", NSRect(x: 623, y: 596, width: 88, height: 38), #selector(saveCopy))
         lockBtn = button("锁屏壁纸 ▾", NSRect(x: 719, y: 596, width: 102, height: 38), #selector(openLockScreenMenu(_:)))
         applyBtn = button("应用到桌面", NSRect(x: 829, y: 596, width: 122, height: 38), #selector(apply), primary: true)
+        fullscreenBtn = button("全屏预览", .zero, #selector(enterFullscreenPreview))
+        fullscreenBtn.style(NSColor(srgbRed: 0.043, green: 0.067, blue: 0.098, alpha: 0.76), radius: 9)
+        fullscreenBtn.layer!.borderWidth = 1
+        fullscreenBtn.layer!.borderColor = NSColor(srgbRed: 0.353, green: 0.451, blue: 0.545, alpha: 1).cgColor
+        fullscreenBtn.attributedTitle = NSAttributedString(string: "全屏预览", attributes: [
+            .foregroundColor: textPrimary,
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold)
+        ])
+        fullscreenBtn.toolTip = "在窗口内全屏预览当前壁纸（F11）"
+        exitFullscreenBtn = button("退出全屏预览  Esc", .zero, #selector(exitFullscreenPreview), primary: true)
+        exitFullscreenBtn.isHidden = true
 
         // Sync launchAtLogin flag with actual LaunchAgent file state
         if data.config.launchAtLogin != LaunchAgent.isEnabled {
@@ -373,7 +389,30 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let distributed = DistributedNotificationCenter.default()
         distributed.addObserver(self, selector: #selector(lockScreen), name: .init("com.apple.screenIsLocked"), object: nil)
         distributed.addObserver(self, selector: #selector(unlockScreen), name: .init("com.apple.screenIsUnlocked"), object: nil)
+        fullscreenKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.editor.isKeyWindow else { return event }
+            if event.keyCode == 53 && self.previewFullscreen {
+                self.exitFullscreenPreview()
+                return nil
+            }
+            if event.keyCode == 103 && !event.isARepeat {
+                if self.previewFullscreen {
+                    self.exitFullscreenPreview()
+                } else {
+                    self.enterFullscreenPreview()
+                }
+                return nil
+            }
+            return event
+        }
         refresh()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let monitor = fullscreenKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            fullscreenKeyMonitor = nil
+        }
     }
 
     func layoutMetrics() -> (w: CGFloat, h: CGFloat, splitX: CGFloat, rx: CGFloat, rw: CGFloat) {
@@ -404,6 +443,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func fitWorkspaceLayout(_ m: (w: CGFloat, h: CGFloat, splitX: CGFloat, rx: CGFloat, rw: CGFloat)) {
+        if previewFullscreen {
+            layoutFullscreenPreview()
+            return
+        }
         // Baseline proportions stay untouched on default/minimum windows.
         // Extra height first makes the inspector fit its menu exactly, then
         // returns to the preview so no empty strip is left below the panel.
@@ -446,12 +489,58 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             schemaHost.frame = NSRect(x: 0, y: 0, width: schemaScroll.frame.width,
                                       height: max(schemaScroll.frame.height, schemaNaturalHeight))
         }
+        fullscreenBtn.frame = NSRect(x: preview.frame.maxX - 96, y: preview.frame.minY + 12,
+                                     width: 84, height: 30)
+    }
+
+    func layoutFullscreenPreview() {
+        preview.frame = root.bounds
+        preview.needsLayout = true
+        preview.layoutSubtreeIfNeeded()
+        exitFullscreenBtn.frame = NSRect(x: root.bounds.width - 176, y: 18, width: 154, height: 36)
+    }
+
+    @objc func enterFullscreenPreview() {
+        guard !previewFullscreen else { return }
+        previewFullscreen = true
+        fullscreenHiddenViews = root.subviews.filter {
+            $0 !== preview && $0 !== exitFullscreenBtn && !$0.isHidden
+        }
+        for view in root.subviews where view !== preview && view !== exitFullscreenBtn {
+            view.isHidden = true
+        }
+        exitFullscreenBtn.isHidden = false
+        root.addSubview(exitFullscreenBtn, positioned: .above, relativeTo: nil)
+        preview.layer!.cornerRadius = 0
+        preview.layer!.borderWidth = 0
+        preview.editingLights = false
+        layoutFullscreenPreview()
+        editor.makeFirstResponder(exitFullscreenBtn)
+        refresh()
+    }
+
+    @objc func exitFullscreenPreview() {
+        guard previewFullscreen else { return }
+        previewFullscreen = false
+        for view in fullscreenHiddenViews { view.isHidden = false }
+        fullscreenHiddenViews = []
+        exitFullscreenBtn.isHidden = true
+        preview.layer!.cornerRadius = 16
+        preview.layer!.borderWidth = 1
+        preview.layer!.borderColor = controlBorder.cgColor
+        preview.editingLights = tab == 3
+        layoutEditor()
+        editor.makeFirstResponder(fullscreenBtn)
     }
 
     func layoutEditor() {
         guard pause != nil else { return }
         let m = layoutMetrics()
         root.frame = NSRect(x: 0, y: 0, width: m.w, height: m.h)
+        if previewFullscreen {
+            layoutFullscreenPreview()
+            return
+        }
         rightPanel.frame = NSRect(x: m.splitX, y: 66, width: m.w - m.splitX, height: m.h - 66)
         pause.frame = NSRect(x: m.w - 123, y: 16, width: 96, height: 34)
         settingsBtn.frame = NSRect(x: m.w - 203, y: 16, width: 72, height: 34)

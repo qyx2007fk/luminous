@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -43,6 +44,8 @@ namespace Luminous
         readonly Dictionary<Scene, Border> selectionMarks = new Dictionary<Scene, Border>();
         readonly List<Desktop> retiring = new List<Desktop>();
         readonly Grid root;
+        Grid previewHost, previewStage, headerBar, contentGrid;
+        Border previewSlot;
         readonly Wallpaper preview = new Wallpaper();
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         TrayMenu trayMenu;
@@ -68,6 +71,7 @@ namespace Luminous
         bool changing, locked, asleep, screenOff, fullscreenBusy, exiting;
         bool previewCovered;
         bool workspaceFitQueued;
+        bool previewFullscreen;
         int attempts;
 
         T Get<T>(string name) where T : FrameworkElement
@@ -118,16 +122,19 @@ namespace Luminous
             Get<Image>("Logo").Source = Icon;
             var workspace = Get<Grid>("WorkspaceGrid");
             workspace.SizeChanged += (o, e) => ScheduleWorkspaceFit();
-            var contentGrid = Get<Grid>("ContentGrid");
+            previewStage = Get<Grid>("PreviewStage");
+            previewHost = Get<Grid>("PreviewHost");
+            previewSlot = Get<Border>("PreviewSlot");
+            headerBar = Get<Grid>("HeaderBar");
+            contentGrid = Get<Grid>("ContentGrid");
             root.SizeChanged += (o, e) => LayoutSidebar(contentGrid, e.NewSize.Width);
-            var host = Get<Grid>("Preview");
+            root.LayoutUpdated += (o, e) => { if (!previewFullscreen) PlacePreviewHost(); };
+            var host = previewHost;
             host.Children.Add(preview);
             host.Children.Add(pins);
             pins.Moved = () => { preview.Render(draft,null); SyncApplyState(); };
             pins.Changed = () => { preview.Render(draft,null); Tools(); };
             host.SizeChanged += (o, e) => {
-                if (host.ActualWidth > 0 && host.ActualHeight > 0)
-                    host.Clip = new RectangleGeometry(new Rect(0, 0, host.ActualWidth, host.ActualHeight), 15, 15);
                 if (draft != null) pins.Show(draft, preview.ImageSource);
             };
             foreach (string title in new[] { "场景", "动效", "鼠标", "光照" })
@@ -149,6 +156,20 @@ namespace Luminous
             On("Delete", Delete);
             On("Settings", OpenSettings);
             On("Toggle", Toggle);
+            On("FullscreenPreviewButton", () => SetPreviewFullscreen(true));
+            On("ExitPreviewButton", () => SetPreviewFullscreen(false));
+            KeyDown += (o, e) => {
+                if (e.Key == Key.Escape && previewFullscreen)
+                {
+                    SetPreviewFullscreen(false);
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.F11 && !e.IsRepeat)
+                {
+                    SetPreviewFullscreen(!previewFullscreen);
+                    e.Handled = true;
+                }
+            };
             BuildCards();
             Scene active = store.Active;
             Scene current = active == null ? null : builtins.Concat(store.Saved)
@@ -700,6 +721,68 @@ namespace Luminous
             }
             content.ColumnDefinitions[0].MinWidth = 0;
             content.ColumnDefinitions[0].Width = new GridLength(width, GridUnitType.Pixel);
+        }
+
+        void PlacePreviewHost()
+        {
+            if (previewFullscreen || previewHost == null || previewSlot == null || previewStage == null) return;
+            if (previewSlot.ActualWidth < 2 || previewSlot.ActualHeight < 2) return;
+            double width = Math.Max(1, previewSlot.ActualWidth - 4);
+            double height = Math.Max(1, previewSlot.ActualHeight - 4);
+            Point origin = previewSlot.TranslatePoint(new Point(2, 2), previewStage);
+            bool moved = double.IsNaN(previewHost.Width)
+                || Math.Abs(previewHost.Width - width) > .5
+                || Math.Abs(previewHost.Height - height) > .5
+                || Math.Abs(previewHost.Margin.Left - origin.X) > .5
+                || Math.Abs(previewHost.Margin.Top - origin.Y) > .5;
+            if (!moved) return;
+            previewHost.HorizontalAlignment = HorizontalAlignment.Left;
+            previewHost.VerticalAlignment = VerticalAlignment.Top;
+            previewHost.Width = width;
+            previewHost.Height = height;
+            previewHost.Margin = new Thickness(origin.X, origin.Y, 0, 0);
+            previewHost.Clip = new RectangleGeometry(new Rect(0, 0, width, height), 15, 15);
+        }
+
+        void SetPreviewFullscreen(bool on)
+        {
+            if (previewFullscreen == on || draft == null) return;
+            previewFullscreen = on;
+            var fullscreenButton = Get<Button>("FullscreenPreviewButton");
+            var chrome = Get<Border>("PreviewChrome");
+            var exitButton = Get<Button>("ExitPreviewButton");
+            if (on)
+            {
+                preview.EditingLights = false;
+                pins.Visibility = Visibility.Collapsed;
+                Get<TextBlock>("PreviewChromeTitle").Text = "正在预览  ·  " + draft.Name;
+                headerBar.IsEnabled = false;
+                contentGrid.IsEnabled = false;
+                fullscreenButton.Visibility = Visibility.Collapsed;
+                chrome.Visibility = Visibility.Visible;
+                previewHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+                previewHost.VerticalAlignment = VerticalAlignment.Stretch;
+                previewHost.Width = double.NaN;
+                previewHost.Height = double.NaN;
+                previewHost.Margin = new Thickness(0);
+                previewHost.Clip = null;
+                exitButton.Focus();
+            }
+            else
+            {
+                chrome.Visibility = Visibility.Collapsed;
+                fullscreenButton.Visibility = Visibility.Visible;
+                headerBar.IsEnabled = true;
+                contentGrid.IsEnabled = true;
+                previewHost.HorizontalAlignment = HorizontalAlignment.Left;
+                previewHost.VerticalAlignment = VerticalAlignment.Top;
+                previewHost.Width = double.NaN;
+                previewHost.Height = double.NaN;
+                previewHost.Clip = null;
+                PlacePreviewHost();
+                Tools();
+                fullscreenButton.Focus();
+            }
         }
 
         double DesiredInspectorHeight()

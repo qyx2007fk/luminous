@@ -221,7 +221,7 @@
         </Ellipse>
     </Grid>
 
-    <Grid Grid.Row="0">
+    <Grid Name="HeaderBar" Grid.Row="0">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
@@ -310,7 +310,7 @@
                     <RowDefinition Height="54"/>
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0" CornerRadius="16" BorderThickness="1" Background="#080D14"
+                <Border Name="PreviewSlot" Grid.Row="0" CornerRadius="16" BorderThickness="1" Background="#080D14"
                         Margin="0,0,0,12" SnapsToDevicePixels="True">
                     <Border.BorderBrush>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -319,7 +319,6 @@
                             <GradientStop Color="#1D2938" Offset="1"/>
                         </LinearGradientBrush>
                     </Border.BorderBrush>
-                    <Grid Name="Preview" Background="#080D14" Margin="1"/>
                 </Border>
 
                 <Grid Grid.Row="1">
@@ -422,6 +421,29 @@
                     </StackPanel>
                 </Grid>
             </Grid>
+        </Border>
+    </Grid>
+
+    <Grid Name="PreviewStage" Grid.RowSpan="2" Panel.ZIndex="20">
+        <Grid Name="PreviewHost" Background="#080D14" ClipToBounds="True"
+              HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Button Name="FullscreenPreviewButton" Content="全屏预览" Width="84" Height="30"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,12,0"
+                    Padding="0" FontSize="12" Background="#B30B1119" BorderBrush="#5A738B"
+                    Foreground="{StaticResource TextPrimary}" Panel.ZIndex="20"
+                    ToolTip="在窗口内全屏预览当前壁纸（F11）"/>
+        </Grid>
+        <Border Name="PreviewChrome" Visibility="Collapsed" HorizontalAlignment="Right"
+                VerticalAlignment="Top" Margin="0,18,22,0" Padding="14,5,6,5"
+                CornerRadius="17" Background="#D90B1119" BorderBrush="#4E6A82"
+                BorderThickness="1" Panel.ZIndex="30">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Name="PreviewChromeTitle" VerticalAlignment="Center" Foreground="#EAF2FA"
+                           FontSize="12.5" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                <Button Name="ExitPreviewButton" Content="退出全屏预览  Esc" Width="140" Height="30"
+                        Padding="0" FontSize="12" Background="{StaticResource Mint}"
+                        BorderBrush="{StaticResource Mint}" Foreground="{StaticResource Ink}"/>
+            </StackPanel>
         </Border>
     </Grid>
 </Grid>
