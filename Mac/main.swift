@@ -563,7 +563,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         tiles = []
         checkMarks = []
         libraryMeta.stringValue = "\(scenes.count) 款壁纸  ·  我的 \(data.saved.count)"
-        for (i, scene) in scenes.enumerated() {
+        let pinnedFiles = data.pinnedBuiltins ?? []
+        var entries: [(scene: Scene, canonical: Int, savedIndex: Int?, isBuiltin: Bool, pinned: Bool)] = []
+        for (savedIndex, scene) in data.saved.enumerated() where scene.isPinned {
+            entries.append((scene, originals.count + savedIndex, savedIndex, false, true))
+        }
+        var seenBuiltin = Set<String>()
+        for file in pinnedFiles where !seenBuiltin.contains(file) {
+            guard let originalIndex = originals.firstIndex(where: { $0.file == file }) else { continue }
+            seenBuiltin.insert(file)
+            entries.append((originals[originalIndex], originalIndex, nil, true, true))
+        }
+        for (originalIndex, scene) in originals.enumerated() where !seenBuiltin.contains(scene.file) {
+            entries.append((scene, originalIndex, nil, true, false))
+        }
+        for (savedIndex, scene) in data.saved.enumerated() where !scene.isPinned {
+            entries.append((scene, originals.count + savedIndex, savedIndex, false, false))
+        }
+        for entry in entries {
+            let scene = entry.scene
             let card = Surface(frame: NSRect(x: 0, y: 0, width: 176, height: 146))
             card.style(cardColor, radius: 13)
             card.layer!.borderWidth = 0
@@ -581,7 +599,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if scene.isVideo { badgeText = "视频" }
             else if scene.isPackage { badgeText = "场景包" }
             else if scene.isVivifiedPhoto { badgeText = "活体" }
-            else if scene.isWeb { badgeText = i < originals.count ? (scene.name.hasPrefix("摸鱼") ? "摸鱼" : "旗舰") : "HTML" }
+            else if scene.isWeb { badgeText = entry.isBuiltin ? (scene.name.hasPrefix("摸鱼") ? "摸鱼" : "旗舰") : "HTML" }
             else { badgeText = effects[scene.effect] }
             let badge = card.label(badgeText,
                                    NSRect(x: 118, y: 114, width: 50, height: 19), 12,
@@ -594,21 +612,55 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             mark.isHidden = true
             card.addSubview(mark)
             checkMarks.append(mark)
+            if entry.pinned {
+                let pinBadge = Surface(frame: NSRect(x: 9, y: 9, width: 38, height: 20))
+                pinBadge.style(NSColor(srgbRed: 0.047, green: 0.141, blue: 0.145, alpha: 0.9), radius: 10)
+                pinBadge.layer!.borderWidth = 1
+                pinBadge.layer!.borderColor = NSColor(srgbRed: 0.361, green: 0.769, blue: 0.702, alpha: 0.65).cgColor
+                let pinLabel = pinBadge.label("置顶", NSRect(x: 0, y: 2, width: 38, height: 15),
+                                             10.5, mint, .semibold)
+                pinLabel.alignment = .center
+                card.addSubview(pinBadge)
+            }
             let hit = NSButton(title: "", target: self, action: #selector(pick(_:)))
             hit.frame = card.bounds
-            hit.tag = i
+            hit.tag = entry.canonical
             hit.toolTip = scene.name
             hit.isBordered = false
             hit.setAccessibilityLabel(scene.name)
             let menu = NSMenu()
             menu.autoenablesItems = false
-            let saved = i >= originals.count
-            let item = NSMenuItem(title: saved ? "删除壁纸" : "内置壁纸不可删除",
-                                  action: saved ? #selector(deleteFromMenu(_:)) : nil, keyEquivalent: "")
-            item.tag = saved ? i - originals.count : -1
-            item.target = self
-            item.isEnabled = saved
-            menu.addItem(item)
+            if let savedIndex = entry.savedIndex {
+                let pin = NSMenuItem(title: scene.isPinned ? "取消置顶" : "置顶",
+                                     action: #selector(togglePinFromMenu(_:)), keyEquivalent: "")
+                pin.tag = savedIndex
+                pin.target = self
+                menu.addItem(pin)
+                let rename = NSMenuItem(title: "重命名…",
+                                        action: #selector(renameFromMenu(_:)), keyEquivalent: "")
+                rename.tag = savedIndex
+                rename.target = self
+                menu.addItem(rename)
+                menu.addItem(.separator())
+                let delete = NSMenuItem(title: "删除壁纸",
+                                        action: #selector(deleteFromMenu(_:)), keyEquivalent: "")
+                delete.tag = savedIndex
+                delete.target = self
+                menu.addItem(delete)
+            } else {
+                let pin = NSMenuItem(title: entry.pinned ? "取消置顶" : "置顶",
+                                     action: #selector(togglePinFromMenu(_:)), keyEquivalent: "")
+                pin.tag = -(entry.canonical + 1)
+                pin.target = self
+                menu.addItem(pin)
+                let rename = NSMenuItem(title: "重命名…", action: nil, keyEquivalent: "")
+                rename.isEnabled = false
+                menu.addItem(rename)
+                menu.addItem(.separator())
+                let delete = NSMenuItem(title: "删除壁纸", action: nil, keyEquivalent: "")
+                delete.isEnabled = false
+                menu.addItem(delete)
+            }
             hit.menu = menu
             card.addSubview(hit)
             tiles.append(hit)
@@ -626,16 +678,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         tab = draft.isDynamic ? 0 : 1
         preview.editingLights = false
         currentSchema = draft.isDynamic ? .universalDefault : SceneSchema(interactive: false, controls: [])
-        for b in tiles {
-            let active = b.tag == i
+        applySelectionVisual()
+        display(draft.picture(size: 2560))
+    }
+
+    func applySelectionVisual() {
+        guard selection >= 0 && selection < scenes.count else { return }
+        var target: NSView?
+        for (index, b) in tiles.enumerated() {
+            let active = b.tag == selection
             b.superview?.layer?.borderColor = (active ? mint : NSColor.clear).cgColor
             b.superview?.layer?.borderWidth = active ? 2 : 0
+            if index < checkMarks.count { checkMarks[index].isHidden = !active }
+            if active { target = b.superview }
         }
-        for (index, mark) in checkMarks.enumerated() {
-            mark.isHidden = index != i
-        }
-        cards.scrollToVisible(tiles[i].superview!.frame)
-        display(draft.picture(size: 2560))
+        if let target { cards.scrollToVisible(target.frame) }
     }
 
     func display(_ image: CGImage?) {
@@ -1000,11 +1057,68 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         prompt.addButton(withTitle: "取消")
         guard prompt.runModal() == .alertFirstButtonReturn else { return }
         var item = draft
+        item.pinned = false
         let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { item.name = String(text.prefix(50)) }
         guard persist({ $0.saved.append(item) }) else { return }
         buildCards()
         select(scenes.count - 1)
+    }
+
+    @objc func togglePinFromMenu(_ sender: NSMenuItem) {
+        let tag = sender.tag
+        if tag >= 0 {
+            guard tag < data.saved.count else { return }
+            var nextSaved = data.saved
+            var scene = nextSaved[tag]
+            scene.pinned = !scene.isPinned
+            nextSaved[tag] = scene
+            guard persist({ $0.saved = nextSaved }) else { return }
+            if selection == originals.count + tag { draft.pinned = scene.pinned }
+        } else {
+            let originalIndex = -tag - 1
+            guard originals.indices.contains(originalIndex) else { return }
+            let file = originals[originalIndex].file
+            var pinned = data.pinnedBuiltins ?? []
+            if pinned.contains(file) {
+                pinned.removeAll { $0 == file }
+            } else {
+                pinned.insert(file, at: 0)
+            }
+            guard persist({ $0.pinnedBuiltins = pinned }) else { return }
+        }
+        buildCards()
+        applySelectionVisual()
+    }
+
+    @objc func renameFromMenu(_ sender: NSMenuItem) {
+        let savedIndex = sender.tag
+        guard savedIndex >= 0, savedIndex < data.saved.count else { return }
+        let scene = data.saved[savedIndex]
+        let prompt = NSAlert()
+        prompt.messageText = "重命名壁纸"
+        prompt.informativeText = "输入新的壁纸名称。"
+        let input = NSTextField(string: scene.name)
+        input.frame = NSRect(x: 0, y: 0, width: 270, height: 25)
+        prompt.accessoryView = input
+        prompt.window.initialFirstResponder = input
+        prompt.addButton(withTitle: "保存")
+        prompt.addButton(withTitle: "取消")
+        guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let newName = String(text.prefix(50))
+        guard newName != scene.name else { return }
+        var nextSaved = data.saved
+        nextSaved[savedIndex].name = newName
+        let wasSelected = selection == originals.count + savedIndex
+        guard persist({ $0.saved = nextSaved }) else { return }
+        if wasSelected {
+            draft.name = newName
+            name.stringValue = newName
+        }
+        buildCards()
+        applySelectionVisual()
     }
 
     @objc func deleteFromMenu(_ sender: NSMenuItem) {

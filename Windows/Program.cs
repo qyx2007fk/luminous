@@ -332,7 +332,7 @@ namespace Luminous
             Get<TextBlock>("LibraryMeta").Text =
                 (builtins.Count + store.Saved.Count) + " 款壁纸  ·  我的 " + store.Saved.Count;
             var cardStyle = (Style)root.FindResource("CardButton");
-            foreach (var item in builtins.Concat(store.Saved))
+            foreach (var item in OrderedLibrary())
             {
                 var body = new StackPanel { Width = 156 };
                 var image = new CenterFillImage { Width = 156, Height = 98, Tag = "card:" + item.FileName };
@@ -345,6 +345,9 @@ namespace Luminous
                     FontWeight = FontWeights.SemiBold, Foreground = TextPrimary,
                     Margin = new Thickness(0, 0, 42, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 bool isBuiltin = builtins.Contains(item);
+                bool pinned = isBuiltin
+                    ? store.PinnedBuiltins != null && store.PinnedBuiltins.Contains(item.FileName)
+                    : item.Pinned;
                 string builtinBadge = (item.Name != null && item.Name.StartsWith("摸鱼")) ? "摸鱼" : "旗舰";
                 string badge = item.Video ? "视频" : item.Package ? "场景包" : item.VivifiedPhoto ? "活体" : item.Web ? (isBuiltin ? builtinBadge : "HTML") : Effects[item.Effect];
                 caption.Children.Add(new TextBlock { Text = badge, FontSize = 11.5, FontWeight = FontWeights.SemiBold,
@@ -368,6 +371,21 @@ namespace Luminous
                 var layer = new Grid();
                 layer.Children.Add(button);
                 layer.Children.Add(mark);
+                if (pinned)
+                {
+                    layer.Children.Add(new Border {
+                        Height = 20, CornerRadius = new CornerRadius(10),
+                        Background = new SolidColorBrush(Color.FromArgb(220, 12, 36, 37)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(170, 92, 196, 179)),
+                        BorderThickness = new Thickness(1), Padding = new Thickness(7, 0, 7, 0),
+                        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(8, 8, 0, 0), IsHitTestVisible = false,
+                        Child = new TextBlock {
+                            Text = "置顶", FontSize = 10.5, FontWeight = FontWeights.SemiBold,
+                            Foreground = Mint, VerticalAlignment = VerticalAlignment.Center
+                        }
+                    });
+                }
                 var tile = new Border { Tag = item, Width = 172, Height = 148, Child = layer,
                     CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2),
                     BorderBrush = Brushes.Transparent, Margin = new Thickness(6) };
@@ -375,6 +393,25 @@ namespace Luminous
                 selectionMarks[item] = mark;
                 cards.Children.Add(tile);
             }
+        }
+
+        List<Scene> OrderedLibrary()
+        {
+            var pinnedFiles = store.PinnedBuiltins ?? new List<string>();
+            var seen = new HashSet<string>();
+            var pinnedBuiltin = new List<Scene>();
+            foreach (string file in pinnedFiles)
+            {
+                if (string.IsNullOrEmpty(file) || !seen.Add(file)) continue;
+                var scene = builtins.Find(b => string.Equals(b.FileName, file, StringComparison.OrdinalIgnoreCase));
+                if (scene != null) pinnedBuiltin.Add(scene);
+            }
+            var pinnedSet = new HashSet<string>(pinnedBuiltin.Select(b => b.FileName), StringComparer.OrdinalIgnoreCase);
+            return store.Saved.Where(s => s.Pinned)
+                .Concat(pinnedBuiltin)
+                .Concat(builtins.Where(b => !pinnedSet.Contains(b.FileName)))
+                .Concat(store.Saved.Where(s => !s.Pinned))
+                .ToList();
         }
 
         void Select(Scene item, Scene initial = null)
@@ -392,18 +429,23 @@ namespace Luminous
                 schemaFromPage = false;
             }
             Get<TextBlock>("Title").Text = draft.Name;
+            ApplySelectionVisual(true);
+            preview.Render(draft, image);
+            Tools();
+            Refresh();
+        }
+
+        void ApplySelectionVisual(bool bringIntoView)
+        {
             foreach (var tile in tiles)
             {
-                bool active = tile.Tag == item;
+                bool active = ReferenceEquals(tile.Tag, selected);
                 tile.BorderBrush = active ? Mint : Brushes.Transparent;
                 Border mark;
                 if (selectionMarks.TryGetValue((Scene)tile.Tag, out mark))
                     mark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-                if (active) tile.BringIntoView();
+                if (active && bringIntoView) tile.BringIntoView();
             }
-            preview.Render(draft, image);
-            Tools();
-            Refresh();
         }
 
         void SyncTitleMeta()
@@ -950,6 +992,7 @@ namespace Luminous
             string name = SaveWallpaperDialog.Ask(this, (draft.Name ?? "") + " 副本");
             if (name == null) return;
             var item = draft.Copy();
+            item.Pinned = false;
             item.Name = name;
             store.Saved.Add(item);
             try { store.Write(); }
@@ -961,11 +1004,17 @@ namespace Luminous
         void ShowWallpaperMenu(Scene item, Button anchor, MouseButtonEventArgs e)
         {
             CloseWallpaperMenu();
-            bool canDelete = item != null && store.Saved.Contains(item);
+            bool editable = item != null && store.Saved.Contains(item);
+            bool isBuiltin = item != null && builtins.Contains(item);
+            bool canPin = editable || isBuiltin;
+            bool pinned = editable ? item.Pinned
+                : isBuiltin && store.PinnedBuiltins != null && store.PinnedBuiltins.Contains(item.FileName);
             WallpaperMenu menu = null;
             menu = new WallpaperMenu(this, item,
-                canDelete,
-                canDelete ? new Action(() => Run(() => Delete(item))) : null);
+                pinned,
+                canPin ? new Action(() => Run(() => TogglePin(item))) : null,
+                editable ? new Action(() => Run(() => Rename(item))) : null,
+                editable ? new Action(() => Run(() => Delete(item))) : null);
             wallpaperMenu = menu;
             menu.Closed += (o, args) => {
                 if (ReferenceEquals(wallpaperMenu, menu)) wallpaperMenu = null;
@@ -1002,6 +1051,54 @@ namespace Luminous
                 : builtins.Contains(keep) || store.Saved.Contains(keep) ? keep : builtins[0];
             Select(next);
             store.DiscardUnused(file);
+        }
+
+        void TogglePin(Scene item)
+        {
+            if (item == null) return;
+            int savedIndex = store.Saved.IndexOf(item);
+            if (savedIndex >= 0)
+            {
+                bool pinned = !item.Pinned;
+                item.Pinned = pinned;
+                try { store.Write(); }
+                catch { item.Pinned = !pinned; throw; }
+            }
+            else if (builtins.Contains(item))
+            {
+                var original = new List<string>(store.PinnedBuiltins ?? new List<string>());
+                var next = new List<string>(original);
+                string file = item.FileName;
+                if (next.Remove(file)) { }
+                else next.Insert(0, file);
+                store.PinnedBuiltins = next;
+                try { store.Write(); }
+                catch { store.PinnedBuiltins = original; throw; }
+            }
+            else return;
+            BuildCards();
+            ApplySelectionVisual(true);
+        }
+
+        void Rename(Scene item)
+        {
+            int index = item == null ? -1 : store.Saved.IndexOf(item);
+            if (index < 0) return;
+            string name = RenameWallpaperDialog.Ask(this, item.Name);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            name = name.Trim();
+            if (string.Equals(name, item.Name, StringComparison.Ordinal)) return;
+            string previous = item.Name;
+            item.Name = name;
+            try { store.Write(); }
+            catch { item.Name = previous; throw; }
+            if (ReferenceEquals(selected, item) && draft != null)
+            {
+                draft.Name = name;
+                Get<TextBlock>("Title").Text = name;
+            }
+            BuildCards();
+            ApplySelectionVisual(true);
         }
 
         void ChangeActive(Scene scene, bool paused)

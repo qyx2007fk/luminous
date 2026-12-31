@@ -201,6 +201,64 @@ namespace Luminous
         }
     }
 
+    sealed class RenameWallpaperDialog : Window
+    {
+        readonly TextBox input;
+        public string ResultName { get; private set; }
+
+        RenameWallpaperDialog(Window owner, string currentName)
+        {
+            ResultName = currentName;
+            DialogTheme.ApplyWindow(this, owner, "重命名壁纸", 384);
+            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 22) };
+            root.Children.Add(new TextBlock {
+                Text = "壁纸名称",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DialogTheme.Secondary,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            input = new TextBox {
+                Text = currentName ?? "",
+                MaxLength = 50,
+                Style = DialogTheme.InputStyle
+            };
+            root.Children.Add(input);
+            var buttons = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 18, 0, 0)
+            };
+            var cancel = DialogTheme.SecondaryButton("取消");
+            cancel.Width = 84;
+            cancel.IsCancel = true;
+            cancel.Click += (o, e) => { DialogResult = false; };
+            var save = DialogTheme.PrimaryButton("保存");
+            save.Width = 92;
+            save.Margin = new Thickness(8, 0, 0, 0);
+            save.IsDefault = true;
+            save.Click += (o, e) => {
+                string text = input.Text.Trim();
+                if (text.Length > 0) ResultName = text;
+                DialogResult = true;
+            };
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(save);
+            root.Children.Add(buttons);
+            Content = root;
+            Loaded += (o, e) => {
+                input.Focus();
+                input.SelectAll();
+            };
+        }
+
+        public static string Ask(Window owner, string currentName)
+        {
+            var dialog = new RenameWallpaperDialog(owner, currentName);
+            return dialog.ShowDialog() == true ? dialog.ResultName : null;
+        }
+    }
+
     sealed class DeleteWallpaperDialog : Window
     {
         DeleteWallpaperDialog(Window owner, string name)
@@ -286,7 +344,8 @@ namespace Luminous
         };
         bool dismissReady, actionTaken;
 
-        public WallpaperMenu(Window owner, Scene scene, bool canDelete, Action deleteAction)
+        public WallpaperMenu(Window owner, Scene scene, bool pinned,
+            Action pinAction, Action renameAction, Action deleteAction)
         {
             if (owner != null && owner.IsVisible) Owner = owner;
             Title = "壁纸菜单";
@@ -321,7 +380,7 @@ namespace Luminous
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             };
 
-            BuildContent(scene, canDelete, deleteAction);
+            BuildContent(scene, pinned, pinAction, renameAction, deleteAction);
         }
 
         protected override void OnClosed(EventArgs e)
@@ -330,7 +389,8 @@ namespace Luminous
             base.OnClosed(e);
         }
 
-        void BuildContent(Scene scene, bool canDelete, Action deleteAction)
+        void BuildContent(Scene scene, bool pinned,
+            Action pinAction, Action renameAction, Action deleteAction)
         {
             TrayPalette p = TrayPalette.Dark();
             SolidColorBrush surface = new SolidColorBrush(p.Surface);
@@ -370,30 +430,45 @@ namespace Luminous
 
             stack.Children.Add(TrayMenu.BuildSectionLabel(scene != null ? scene.Name : "", muted));
             stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 2, 6, 4)));
-            Style itemStyle = canDelete
-                ? TrayMenu.BuildItemStyle(dangerHover, dangerPressed, danger)
-                : TrayMenu.BuildItemStyle(hover, pressed, accent);
+            Style itemStyle = TrayMenu.BuildItemStyle(hover, pressed, accent);
+            if (pinAction != null)
+                stack.Children.Add(MakeItem(pinned ? "取消置顶" : "置顶", "pin", pinAction,
+                    itemStyle, text, accent, true, null));
+            bool canRename = renameAction != null;
+            stack.Children.Add(MakeItem("重命名…", "rename", renameAction,
+                itemStyle, canRename ? text : muted, canRename ? accent : muted,
+                canRename, "内置壁纸不可重命名"));
+            stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 4, 6, 4)));
+            Style dangerStyle = TrayMenu.BuildItemStyle(dangerHover, dangerPressed, danger);
+            bool canDelete = deleteAction != null;
+            stack.Children.Add(MakeItem("删除壁纸", "delete", deleteAction,
+                dangerStyle, danger, danger, canDelete, "内置壁纸不可删除"));
+        }
+
+        Button MakeItem(string label, string glyph, Action action, Style style,
+            Brush foreground, Brush iconBrush, bool enabled, string disabledTip)
+        {
             var button = new Button {
-                Style = itemStyle,
-                IsEnabled = canDelete,
-                ToolTip = canDelete ? null : "内置壁纸不可删除"
+                Style = style,
+                IsEnabled = enabled,
+                ToolTip = enabled ? null : disabledTip
             };
             var row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.Children.Add(TrayMenu.BuildIcon(canDelete ? "delete" : "lock", canDelete ? danger : muted));
+            row.Children.Add(TrayMenu.BuildIcon(glyph, iconBrush));
             var caption = new TextBlock {
-                Text = canDelete ? "删除壁纸" : "内置壁纸不可删除",
+                Text = label,
                 FontSize = 12.5,
-                Foreground = canDelete ? danger : text,
+                Foreground = foreground,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             Grid.SetColumn(caption, 1);
             row.Children.Add(caption);
             button.Content = row;
-            button.Click += (o, e) => Choose(deleteAction);
-            stack.Children.Add(button);
+            button.Click += (o, e) => Choose(action);
+            return button;
         }
 
         void Choose(Action action)

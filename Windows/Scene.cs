@@ -25,6 +25,7 @@ namespace Luminous
         public int TrailSize = 50, Length = 50, Glow = 60, Radius = 55;
         public List<SceneProp> Props = new List<SceneProp>();
         public bool Vivify;
+        public bool Pinned;
         public bool Video
         {
             get
@@ -175,6 +176,7 @@ namespace Luminous
         static readonly string Database = Path.Combine(Folder, "library.xml");
         static readonly XmlSerializer Serializer = new XmlSerializer(typeof(Store));
         public List<Scene> Saved = new List<Scene>();
+        public List<string> PinnedBuiltins = new List<string>();
         public Scene Active;
         public bool Paused;
         public Preferences Settings = new Preferences();
@@ -200,6 +202,7 @@ namespace Luminous
                 foreach (var item in store.Saved) { MigrateLegacyBuiltin(item); item.RestoreLight(); if (item.Props == null) item.Props = new List<SceneProp>(); }
                 if (store.Active != null) { MigrateLegacyBuiltin(store.Active); store.Active.RestoreLight(); if (store.Active.Props == null) store.Active.Props = new List<SceneProp>(); }
                 if (store.Settings == null) store.Settings = new Preferences();
+                if (store.PinnedBuiltins == null) store.PinnedBuiltins = new List<string>();
                 return store;
             }
         }

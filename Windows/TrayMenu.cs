@@ -522,6 +522,14 @@ namespace Luminous
                     path.Data = Geometry.Parse("M4,5 L16,5 M8,5 L8,3.5 L12,3.5 L12,5 M6,5 L7,17 L13,17 L14,5 M9,8 L9,14 M11,8 L11,14");
                     path.Stroke = brush;
                     break;
+                case "pin":
+                    path.Data = Geometry.Parse("M7,4 L13,4 L12.2,8 L15,11 L15,12.5 L5,12.5 L5,11 L7.8,8 Z M10,12.5 L10,17");
+                    path.Stroke = brush;
+                    break;
+                case "rename":
+                    path.Data = Geometry.Parse("M4,16 L7,15.5 L15.5,7 L13,4.5 L4.5,13 Z M11.5,6.5 L13.5,8.5");
+                    path.Stroke = brush;
+                    break;
                 default:
                     path.Data = Geometry.Parse("M4,3 L11,3 M4,3 L4,17 L11,17 M12,10 L19,10 M16,7 L19,10 L16,13");
                     path.Stroke = brush;

@@ -42,9 +42,11 @@ struct Scene: Codable, Equatable {
     var interaction: Interaction?
     var props: [String: String]?
     var vivify: Bool?
+    var pinned: Bool?
 
     var controls: Interaction { interaction ?? Interaction() }
     var sceneProps: [String: String] { props ?? [:] }
+    var isPinned: Bool { pinned == true }
     var fileExtension: String { (file as NSString).pathExtension.lowercased() }
     var isNativeVideo: Bool { fileExtension == "mp4" || fileExtension == "mov" }
     var isWebVideo: Bool { fileExtension == "webm" }
@@ -119,6 +121,7 @@ func loadImage(_ url: URL, _ size: Int) -> CGImage? {
 
 struct Library: Codable {
     var saved = [Scene]()
+    var pinnedBuiltins: [String]?
     var active: Scene?
     var paused = false
     var preferences: Preferences?
