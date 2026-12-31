@@ -259,9 +259,9 @@
     <Border Grid.Row="0" BorderThickness="0,0,0,1" BorderBrush="#1B2838" VerticalAlignment="Bottom"
             IsHitTestVisible="False"/>
 
-    <Grid Grid.Row="1">
+    <Grid Name="ContentGrid" Grid.Row="1">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="0.42*" MinWidth="396"/>
+            <ColumnDefinition Width="0.42*"/>
             <ColumnDefinition Width="0.58*" MinWidth="520"/>
         </Grid.ColumnDefinitions>
 

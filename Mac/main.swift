@@ -380,7 +380,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let size = editor.contentLayoutRect.size
         let w = max(920, size.width)
         let h = max(640, size.height)
-        let splitX = max(416, min(floor(w * 0.42), w - 540))
+        // Match the Windows sidebar: width is quantized to whole card columns
+        // (176px card + 14px gutter) so larger windows add cards rather than
+        // leaving a partial empty column beside the library.
+        let target = floor(w * 0.42)
+        let columns = max(2, Int((target - 30) / 190))
+        let splitX = 30 + CGFloat(columns) * 190
         let rx = splitX + 24
         let rw = w - splitX - 48
         return (w, h, splitX, rx, rw)

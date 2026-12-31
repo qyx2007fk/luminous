@@ -118,6 +118,8 @@ namespace Luminous
             Get<Image>("Logo").Source = Icon;
             var workspace = Get<Grid>("WorkspaceGrid");
             workspace.SizeChanged += (o, e) => ScheduleWorkspaceFit();
+            var contentGrid = Get<Grid>("ContentGrid");
+            root.SizeChanged += (o, e) => LayoutSidebar(contentGrid, e.NewSize.Width);
             var host = Get<Grid>("Preview");
             host.Children.Add(preview);
             host.Children.Add(pins);
@@ -681,6 +683,23 @@ namespace Luminous
                 workspaceFitQueued = false;
                 FitWorkspace();
             }), DispatcherPriority.Loaded);
+        }
+
+        void LayoutSidebar(Grid content, double windowWidth)
+        {
+            if (windowWidth <= 0) return;
+            // A card column occupies 172 + 12 = 184 px. Quantize the sidebar
+            // to whole columns so a wide window shows more cards instead of
+            // leaving a partial empty column beside the library.
+            int columns = Math.Max(2, (int)Math.Floor((windowWidth * .42 - 34) / 184));
+            double width = 34 + 184 * columns;
+            while (columns > 1 && windowWidth - width < 520)
+            {
+                columns--;
+                width = 34 + 184 * columns;
+            }
+            content.ColumnDefinitions[0].MinWidth = 0;
+            content.ColumnDefinitions[0].Width = new GridLength(width, GridUnitType.Pixel);
         }
 
         double DesiredInspectorHeight()
