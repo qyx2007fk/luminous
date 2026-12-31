@@ -50,6 +50,7 @@ namespace Luminous
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         TrayMenu trayMenu;
         LockScreenMenu lockScreenMenu;
+        WallpaperMenu wallpaperMenu;
         readonly DispatcherTimer reconnect = new DispatcherTimer();
         readonly DispatcherTimer visibilityWatch = new DispatcherTimer();
         readonly DispatcherTimer statusNoticeTimer = new DispatcherTimer();
@@ -153,7 +154,6 @@ namespace Luminous
             On("LockScreen", OpenLockScreenMenu);
             On("Save", Save);
             On("Reset", () => Select(selected));
-            On("Delete", Delete);
             On("Settings", OpenSettings);
             On("Toggle", Toggle);
             On("FullscreenPreviewButton", () => SetPreviewFullscreen(true));
@@ -352,6 +352,10 @@ namespace Luminous
                 body.Children.Add(caption);
                 var button = new Button { Height = 144, Content = body, ToolTip = item.Name, Style = cardStyle };
                 button.Click += (o, e) => Run(() => Select(item));
+                button.PreviewMouseRightButtonUp += (o, e) => {
+                    e.Handled = true;
+                    ShowWallpaperMenu(item, button, e);
+                };
                 var mark = new Border {
                     Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = Mint,
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
@@ -388,7 +392,6 @@ namespace Luminous
                 schemaFromPage = false;
             }
             Get<TextBlock>("Title").Text = draft.Name;
-            Get<Button>("Delete").Visibility = builtins.Contains(selected) ? Visibility.Hidden : Visibility.Visible;
             foreach (var tile in tiles)
             {
                 bool active = tile.Tag == item;
@@ -944,26 +947,10 @@ namespace Luminous
 
         void Save()
         {
+            string name = SaveWallpaperDialog.Ask(this, (draft.Name ?? "") + " 副本");
+            if (name == null) return;
             var item = draft.Copy();
-            var input = new TextBox { Text = item.Name + " 副本", MaxLength = 50, Padding = new Thickness(6) };
-            var save = new Button { Content = "保存", IsDefault = true, Width = 80, Height = 30,
-                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-            var stack = new StackPanel { Margin = new Thickness(16) };
-            stack.Children.Add(input);
-            stack.Children.Add(save);
-            var dialog = new Window { Owner = this, Content = stack, Title = "保存到壁纸库",
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-                Width = 340, SizeToContent = SizeToContent.Height };
-            save.Click += (o, e) => { dialog.DialogResult = true; };
-            dialog.Background = new SolidColorBrush(Color.FromRgb(15, 19, 27));
-            dialog.Foreground = Brushes.White;
-            dialog.Loaded += (o, e) => {
-                WindowTheme.ApplyDarkTitleBar(dialog);
-                input.Focus();
-                input.SelectAll();
-            };
-            if (dialog.ShowDialog() != true) return;
-            if (input.Text.Trim().Length > 0) item.Name = input.Text.Trim();
+            item.Name = name;
             store.Saved.Add(item);
             try { store.Write(); }
             catch { store.Saved.Remove(item); throw; }
@@ -971,17 +958,49 @@ namespace Luminous
             Select(item);
         }
 
-        void Delete()
+        void ShowWallpaperMenu(Scene item, Button anchor, MouseButtonEventArgs e)
         {
-            int index = store.Saved.IndexOf(selected);
-            if (index < 0 || MessageBox.Show(this, "从壁纸库删除「" + selected.Name + "」？",
-                "Luminous", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            CloseWallpaperMenu();
+            bool canDelete = item != null && store.Saved.Contains(item);
+            WallpaperMenu menu = null;
+            menu = new WallpaperMenu(this, item,
+                canDelete,
+                canDelete ? new Action(() => Run(() => Delete(item))) : null);
+            wallpaperMenu = menu;
+            menu.Closed += (o, args) => {
+                if (ReferenceEquals(wallpaperMenu, menu)) wallpaperMenu = null;
+            };
+            try { menu.ShowAt(anchor.PointToScreen(e.GetPosition(anchor))); }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(wallpaperMenu, menu)) wallpaperMenu = null;
+                try { menu.Close(); } catch (Exception) { }
+                Diag.Log("ui", "Wallpaper menu failed: " + ex);
+            }
+        }
+
+        void CloseWallpaperMenu()
+        {
+            WallpaperMenu menu = wallpaperMenu;
+            wallpaperMenu = null;
+            if (menu == null) return;
+            try { menu.Close(); } catch (Exception) { }
+        }
+
+        void Delete(Scene item)
+        {
+            int index = item == null ? -1 : store.Saved.IndexOf(item);
+            if (index < 0) return;
+            if (!DeleteWallpaperDialog.Confirm(this, item.Name)) return;
+            Scene keep = selected;
             store.Saved.RemoveAt(index);
             try { store.Write(); }
-            catch { store.Saved.Insert(index, selected); throw; }
-            string file = selected.FileName;
+            catch { store.Saved.Insert(index, item); throw; }
+            string file = item.FileName;
             BuildCards();
-            Select(builtins[0]);
+            Scene next = keep == null || ReferenceEquals(keep, item) ? builtins[0]
+                : builtins.Contains(keep) || store.Saved.Contains(keep) ? keep : builtins[0];
+            Select(next);
             store.DiscardUnused(file);
         }
 
@@ -1383,6 +1402,7 @@ namespace Luminous
             preview.Dispose();
             CloseLockScreenMenu();
             CloseTrayMenu();
+            CloseWallpaperMenu();
             tray.Dispose();
             base.OnClosed(e);
         }

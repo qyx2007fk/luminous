@@ -325,9 +325,8 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock Name="Title" FontSize="18" FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
@@ -337,10 +336,7 @@
                                        TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </StackPanel>
-                    <Button Name="Delete" Grid.Column="1" Width="48" Height="28" Padding="0" Margin="0,0,10,0"
-                            FontSize="12.5" FontWeight="Normal" Background="Transparent" BorderBrush="Transparent"
-                            Foreground="{StaticResource Muted}" VerticalAlignment="Center">删除</Button>
-                    <Border Grid.Column="2" Width="270" Height="38" CornerRadius="11" Background="#0D141D"
+                    <Border Grid.Column="1" Width="270" Height="38" CornerRadius="11" Background="#0D141D"
                             BorderBrush="#233247" BorderThickness="1" VerticalAlignment="Center">
                         <UniformGrid Name="Tabs" Columns="4" Rows="1" Height="30" Margin="3,0"/>
                     </Border>

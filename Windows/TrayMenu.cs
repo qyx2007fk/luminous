@@ -518,6 +518,10 @@ namespace Luminous
                     path.Data = Geometry.Parse("M5,7 L3,10 L6.5,11 M3.5,10 C4.5,6.2 7.8,4 11.4,4.4 C15,4.9 17.4,8.2 16.9,11.8 C16.4,15.2 13.3,17.5 9.8,17.1");
                     path.Stroke = brush;
                     break;
+                case "delete":
+                    path.Data = Geometry.Parse("M4,5 L16,5 M8,5 L8,3.5 L12,3.5 L12,5 M6,5 L7,17 L13,17 L14,5 M9,8 L9,14 M11,8 L11,14");
+                    path.Stroke = brush;
+                    break;
                 default:
                     path.Data = Geometry.Parse("M4,3 L11,3 M4,3 L4,17 L11,17 M12,10 L19,10 M16,7 L19,10 L16,13");
                     path.Stroke = brush;

@@ -124,7 +124,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var pause: Pill!
     var settingsBtn: Pill!
     var settingsWindow: SettingsWindow?
-    var remove: Pill!
     var importBtn: Pill!
     var resetBtn: Pill!
     var saveBtn: Pill!
@@ -275,7 +274,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         titleMeta = root.label("", NSRect(x: 443, y: 358, width: 180, height: 16), 11.5, muted)
         titleDot.style(mint, radius: 3)
         root.addSubview(titleDot)
-        remove = button("删除", NSRect(x: 608, y: 338, width: 46, height: 28), #selector(deleteCopy), variant: .ghost)
         tabsRail.style(railColor, radius: 11)
         tabsRail.layer!.borderColor = lineColor.cgColor
         tabsRail.layer!.borderWidth = 1
@@ -465,12 +463,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let railW = tabsTotal + 6
         let tabsX = m.rx + m.rw - railW
         tabsRail.frame = NSRect(x: tabsX, y: titleTop + 2, width: railW, height: 38)
-        let nameWidth = max(80, tabsX - 54 - m.rx - 10)
+        let nameWidth = max(80, tabsX - m.rx - 14)
         name.frame = NSRect(x: m.rx, y: titleTop - 1, width: nameWidth, height: 26)
         titleMeta.frame = NSRect(x: m.rx + 12, y: titleTop + 24,
                                  width: max(60, nameWidth - 12), height: 16)
         titleDot.frame = NSRect(x: m.rx, y: titleTop + 29, width: 6, height: 6)
-        remove.frame = NSRect(x: tabsX - 54, y: titleTop + 5, width: 46, height: 28)
         for (i, b) in tabs.enumerated() {
             b.frame = NSRect(x: tabsX + 3 + CGFloat(i) * (tabW + tabGap), y: titleTop + 5,
                              width: tabW, height: 32)
@@ -603,6 +600,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hit.toolTip = scene.name
             hit.isBordered = false
             hit.setAccessibilityLabel(scene.name)
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            let saved = i >= originals.count
+            let item = NSMenuItem(title: saved ? "删除壁纸" : "内置壁纸不可删除",
+                                  action: saved ? #selector(deleteFromMenu(_:)) : nil, keyEquivalent: "")
+            item.tag = saved ? i - originals.count : -1
+            item.target = self
+            item.isEnabled = saved
+            menu.addItem(item)
+            hit.menu = menu
             card.addSubview(hit)
             tiles.append(hit)
         }
@@ -642,7 +649,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else { nature = "静态" }
         titleMeta.stringValue = "\(kind)  ·  \(nature)"
         titleDot.layer?.backgroundColor = (draft.isDynamic ? mint : staticDot).cgColor
-        remove.isHidden = selection < originals.count
         preview.render(draft, image: image)
         tools()
         refresh()
@@ -1001,18 +1007,30 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         select(scenes.count - 1)
     }
 
-    @objc func deleteCopy() {
-        guard selection >= originals.count else { return }
+    @objc func deleteFromMenu(_ sender: NSMenuItem) {
+        let savedIndex = sender.tag
+        guard savedIndex >= 0, savedIndex < data.saved.count else { return }
+        let scene = data.saved[savedIndex]
         let alert = NSAlert()
-        alert.messageText = "从壁纸库删除「\(scenes[selection].name)」？"
+        alert.messageText = "删除这张壁纸？"
+        alert.informativeText = "从壁纸库移除「\(scene.name)」。"
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
+        if #available(macOS 11.0, *) { alert.buttons[0].hasDestructiveAction = true }
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let file = draft.file
-        guard persist({ $0.saved.remove(at: selection - originals.count) }) else { return }
+        guard savedIndex < data.saved.count else { return }
+        let previous = scenes.indices.contains(selection) ? scenes[selection] : nil
+        let file = scene.file
+        guard persist({ $0.saved.remove(at: savedIndex) }) else { return }
         data.discardUnused(file)
         buildCards()
-        select(0)
+        if let previous, let nextIndex = scenes.firstIndex(where: {
+            $0.file == previous.file && $0.name == previous.name
+        }) {
+            select(nextIndex)
+        } else {
+            select(0)
+        }
     }
 
     @objc func apply() {
