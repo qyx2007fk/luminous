@@ -522,7 +522,61 @@ namespace Luminous
                 if (!map.TryGetValue(key, out scene)) continue;
                 if (IsPinned(scene)) pinnedKeys.Add(key); else unpinnedKeys.Add(key);
             }
-            store.Order = pinnedKeys.Concat(unpinnedKeys).ToList();
+
+            if (store.PinnedOrder == null)
+            {
+                // Legacy data only stored a single display order. Seed the pin
+                // order from it, then put each pinned key back at the closest
+                // remembered base position so unpinning falls back naturally.
+                var rebuilt = new List<string>(unpinnedKeys);
+                foreach (string key in pinnedKeys)
+                {
+                    Scene scene;
+                    if (!map.TryGetValue(key, out scene)) continue;
+                    if (!string.IsNullOrEmpty(scene.Id))
+                    {
+                        rebuilt.Add(key);
+                        continue;
+                    }
+                    int originalIndex = builtins.FindIndex(b =>
+                        string.Equals(b.FileName, scene.FileName, StringComparison.OrdinalIgnoreCase));
+                    int insertAt = rebuilt.Count;
+                    for (int i = 0; i < rebuilt.Count; i++)
+                    {
+                        Scene other;
+                        if (!map.TryGetValue(rebuilt[i], out other) || IsPinned(other)) continue;
+                        if (!string.IsNullOrEmpty(other.Id)) { insertAt = i; break; }
+                        int otherIndex = builtins.FindIndex(b =>
+                            string.Equals(b.FileName, other.FileName, StringComparison.OrdinalIgnoreCase));
+                        if (otherIndex > originalIndex) { insertAt = i; break; }
+                    }
+                    rebuilt.Insert(insertAt, key);
+                }
+                store.Order = rebuilt;
+                store.PinnedOrder = pinnedKeys;
+            }
+            else
+            {
+                var pinOrder = new List<string>();
+                var pinSeen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string key in store.PinnedOrder)
+                {
+                    Scene scene;
+                    if (map.TryGetValue(key, out scene) && IsPinned(scene) && pinSeen.Add(key))
+                        pinOrder.Add(key);
+                }
+                foreach (string key in pinnedKeys)
+                    if (pinSeen.Add(key)) pinOrder.Add(key);
+
+                var order = new List<string>();
+                var orderSeen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string key in store.Order ?? new List<string>())
+                    if (map.ContainsKey(key) && orderSeen.Add(key)) order.Add(key);
+                foreach (string key in keys)
+                    if (orderSeen.Add(key)) order.Add(key);
+                store.PinnedOrder = pinOrder;
+                store.Order = order;
+            }
         }
 
         List<Scene> OrderedLibrary()
@@ -530,10 +584,16 @@ namespace Luminous
             var map = LibraryMap();
             EnsureOrder(map);
             var list = new List<Scene>();
+            var added = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string key in store.PinnedOrder ?? new List<string>())
+            {
+                Scene scene;
+                if (map.TryGetValue(key, out scene) && IsPinned(scene) && added.Add(key)) list.Add(scene);
+            }
             foreach (string key in store.Order)
             {
                 Scene scene;
-                if (map.TryGetValue(key, out scene)) list.Add(scene);
+                if (map.TryGetValue(key, out scene) && !IsPinned(scene) && added.Add(key)) list.Add(scene);
             }
             return list;
         }
@@ -1173,10 +1233,18 @@ namespace Luminous
             Scene keep = selected;
             string deleteKey = SceneKey(item);
             var prevOrder = store.Order == null ? null : new List<string>(store.Order);
+            var prevPinnedOrder = store.PinnedOrder == null ? null : new List<string>(store.PinnedOrder);
             if (store.Order != null) store.Order.Remove(deleteKey);
+            if (store.PinnedOrder != null) store.PinnedOrder.Remove(deleteKey);
             store.Saved.RemoveAt(index);
             try { store.Write(); }
-            catch { store.Saved.Insert(index, item); store.Order = prevOrder; throw; }
+            catch
+            {
+                store.Saved.Insert(index, item);
+                store.Order = prevOrder;
+                store.PinnedOrder = prevPinnedOrder;
+                throw;
+            }
             string file = item.FileName;
             BuildCards();
             Scene next = keep == null || ReferenceEquals(keep, item) ? builtins[0]
@@ -1191,6 +1259,7 @@ namespace Luminous
             var map = LibraryMap();
             EnsureOrder(map);
             var prevOrder = new List<string>(store.Order ?? new List<string>());
+            var prevPinnedOrder = new List<string>(store.PinnedOrder ?? new List<string>());
             int savedIndex = store.Saved.IndexOf(item);
             bool pin;
             List<string> prevBuiltins = null;
@@ -1210,30 +1279,20 @@ namespace Luminous
             }
             else return;
             string key = SceneKey(item);
-            var keys = store.Order ?? new List<string>();
-            keys.Remove(key);
+            var pinKeys = store.PinnedOrder ?? new List<string>();
+            pinKeys.Remove(key);
             if (pin)
             {
-                keys.Insert(0, key);
+                pinKeys.Insert(0, key);
             }
-            else
-            {
-                int at = 0;
-                while (at < keys.Count)
-                {
-                    Scene other;
-                    if (!map.TryGetValue(keys[at], out other) || !IsPinned(other)) break;
-                    at++;
-                }
-                keys.Insert(at, key);
-            }
-            store.Order = keys;
+            store.PinnedOrder = pinKeys;
             try { store.Write(); }
             catch
             {
                 if (savedIndex >= 0) item.Pinned = !pin;
                 else store.PinnedBuiltins = prevBuiltins;
                 store.Order = prevOrder;
+                store.PinnedOrder = prevPinnedOrder;
                 throw;
             }
             BuildCards();
@@ -1250,13 +1309,25 @@ namespace Luminous
             string targetKey = SceneKey(target);
             if (!map.ContainsKey(sourceKey) || !map.ContainsKey(targetKey)) return;
             var prevOrder = new List<string>(store.Order);
-            var keys = store.Order;
+            var prevPinnedOrder = new List<string>(store.PinnedOrder);
+            bool pinned = IsPinned(dragged);
+            var keys = pinned ? store.PinnedOrder : store.Order;
             keys.Remove(sourceKey);
             int targetIndex = keys.IndexOf(targetKey);
-            if (targetIndex < 0) { store.Order = prevOrder; return; }
+            if (targetIndex < 0)
+            {
+                store.Order = prevOrder;
+                store.PinnedOrder = prevPinnedOrder;
+                return;
+            }
             keys.Insert(after ? targetIndex + 1 : targetIndex, sourceKey);
             try { store.Write(); }
-            catch { store.Order = prevOrder; throw; }
+            catch
+            {
+                store.Order = prevOrder;
+                store.PinnedOrder = prevPinnedOrder;
+                throw;
+            }
             BuildCards();
             ApplySelectionVisual(false);
         }

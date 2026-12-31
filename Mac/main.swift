@@ -605,8 +605,61 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let scene = map[key] else { return false }
             return !isPinned(scene, in: library)
         }
-        library.order = pinnedKeys + unpinnedKeys
-        return library.order ?? []
+        if library.pinnedOrder == nil {
+            // Legacy data had a single display order. Seed the pin order from
+            // it and restore each pinned key to the closest remembered base
+            // slot so unpinning falls back to its original position.
+            var rebuilt = unpinnedKeys
+            for key in pinnedKeys {
+                guard let scene = map[key] else { continue }
+                if scene.id != nil {
+                    rebuilt.append(key)
+                    continue
+                }
+                let originalIndex = originals.firstIndex(where: { $0.file == scene.file }) ?? Int.max
+                var insertAt = rebuilt.count
+                for (index, otherKey) in rebuilt.enumerated() {
+                    guard let other = map[otherKey], !isPinned(other, in: library) else { continue }
+                    if other.id != nil { insertAt = index; break }
+                    let otherIndex = originals.firstIndex(where: { $0.file == other.file }) ?? Int.max
+                    if otherIndex > originalIndex { insertAt = index; break }
+                }
+                rebuilt.insert(key, at: insertAt)
+            }
+            library.order = rebuilt
+            library.pinnedOrder = pinnedKeys
+        } else {
+            var pinOrder = [String]()
+            var pinSeen = Set<String>()
+            for key in library.pinnedOrder ?? [] {
+                guard let scene = map[key], isPinned(scene, in: library), pinSeen.insert(key).inserted else { continue }
+                pinOrder.append(key)
+            }
+            for key in pinnedKeys where pinSeen.insert(key).inserted {
+                pinOrder.append(key)
+            }
+            var order = [String]()
+            var orderSeen = Set<String>()
+            for key in library.order ?? [] where map[key] != nil {
+                if orderSeen.insert(key).inserted { order.append(key) }
+            }
+            for key in keys where orderSeen.insert(key).inserted {
+                order.append(key)
+            }
+            library.pinnedOrder = pinOrder
+            library.order = order
+        }
+        var display = [String]()
+        var displayed = Set<String>()
+        for key in library.pinnedOrder ?? [] {
+            guard let scene = map[key], isPinned(scene, in: library), displayed.insert(key).inserted else { continue }
+            display.append(key)
+        }
+        for key in library.order ?? [] {
+            guard let scene = map[key], !isPinned(scene, in: library), displayed.insert(key).inserted else { continue }
+            display.append(key)
+        }
+        return display
     }
 
     func sceneForKey(_ key: String) -> Scene? {
@@ -630,12 +683,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let dragged = sceneForKey(key), canReorder(dragged, onto: target) else { return }
         let targetKey = sceneKey(target)
         var next = data
-        var keys = normalizedOrder(&next)
+        _ = normalizedOrder(&next)
+        let pinned = isPinned(dragged, in: next)
+        var keys = pinned ? (next.pinnedOrder ?? []) : (next.order ?? [])
         guard let sourceIndex = keys.firstIndex(of: key) else { return }
         keys.remove(at: sourceIndex)
         guard let targetIndex = keys.firstIndex(of: targetKey) else { return }
         keys.insert(key, at: after ? targetIndex + 1 : targetIndex)
-        next.order = keys
+        if pinned { next.pinnedOrder = keys } else { next.order = keys }
         do {
             try next.write()
             data = next
@@ -1208,18 +1263,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             next.pinnedBuiltins = pinned
         }
-        var keys = normalizedOrder(&next)
-        keys.removeAll { $0 == key }
-        if pin {
-            keys.insert(key, at: 0)
-        } else {
-            let boundary = next.saved.filter { $0.isPinned }.count
-                + (next.pinnedBuiltins ?? []).filter { file in
-                    originals.contains(where: { $0.file == file })
-                }.count
-            keys.insert(key, at: min(boundary, keys.count))
-        }
-        next.order = keys
+        _ = normalizedOrder(&next)
+        var pinOrder = next.pinnedOrder ?? []
+        pinOrder.removeAll { $0 == key }
+        if pin { pinOrder.insert(key, at: 0) }
+        next.pinnedOrder = pinOrder
         do {
             try next.write()
             data = next
@@ -1277,7 +1325,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let file = scene.file
         var next = data
         next.saved.remove(at: savedIndex)
-        if let id = scene.id { next.order?.removeAll { $0 == "s:" + id } }
+        if let id = scene.id {
+            next.order?.removeAll { $0 == "s:" + id }
+            next.pinnedOrder?.removeAll { $0 == "s:" + id }
+        }
         do {
             try next.write()
             data = next

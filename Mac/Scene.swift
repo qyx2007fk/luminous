@@ -124,6 +124,7 @@ struct Library: Codable {
     var saved = [Scene]()
     var pinnedBuiltins: [String]?
     var order: [String]?
+    var pinnedOrder: [String]?
     var active: Scene?
     var paused = false
     var preferences: Preferences?

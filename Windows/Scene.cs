@@ -179,6 +179,7 @@ namespace Luminous
         public List<Scene> Saved = new List<Scene>();
         public List<string> PinnedBuiltins = new List<string>();
         public List<string> Order = new List<string>();
+        public List<string> PinnedOrder;
         public Scene Active;
         public bool Paused;
         public Preferences Settings = new Preferences();
