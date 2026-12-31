@@ -27,12 +27,20 @@ namespace Luminous
         int tab;
         readonly LightEditor pins = new LightEditor();
         PointLight CurrentLight { get { return draft.Points.Count > 0 ? draft.Points[pins.Selected] : null; } }
-        static readonly Brush Mint = new SolidColorBrush(Color.FromRgb(117, 232, 204));
-        static readonly Brush Gray = new SolidColorBrush(Color.FromRgb(40, 46, 59));
-        static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(166, 179, 199));
-        static readonly Brush CardBg = new SolidColorBrush(Color.FromRgb(28, 34, 46));
+        static readonly Brush Mint = new SolidColorBrush(Color.FromRgb(124, 235, 208));
+        static readonly Brush InkBrush = new SolidColorBrush(Color.FromRgb(11, 17, 25));
+        static readonly Brush Gray = new SolidColorBrush(Color.FromRgb(34, 48, 64));
+        static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(166, 181, 199));
+        static readonly Brush TextPrimary = new SolidColorBrush(Color.FromRgb(242, 246, 250));
+        static readonly Brush TextSecondary = new SolidColorBrush(Color.FromRgb(166, 181, 199));
+        static readonly Brush CardBg = new SolidColorBrush(Color.FromRgb(23, 35, 50));
+        static readonly Brush Stroke = new SolidColorBrush(Color.FromRgb(42, 59, 78));
+        static readonly Brush Pending = new SolidColorBrush(Color.FromRgb(240, 190, 122));
+        static readonly Brush IdleDot = new SolidColorBrush(Color.FromRgb(126, 143, 164));
+        static readonly Brush StaticDot = new SolidColorBrush(Color.FromRgb(155, 184, 214));
         readonly List<Scene> builtins = Images.Builtins;
         readonly List<Border> tiles = new List<Border>();
+        readonly Dictionary<Scene, Border> selectionMarks = new Dictionary<Scene, Border>();
         readonly List<Desktop> retiring = new List<Desktop>();
         readonly Grid root;
         readonly Wallpaper preview = new Wallpaper();
@@ -59,6 +67,7 @@ namespace Luminous
         Scene selected, draft;
         bool changing, locked, asleep, screenOff, fullscreenBusy, exiting;
         bool previewCovered;
+        bool workspaceFitQueued;
         int attempts;
 
         T Get<T>(string name) where T : FrameworkElement
@@ -91,6 +100,8 @@ namespace Luminous
                 currentSchema = schema ?? new SceneSchema();
                 schemaFromPage = schema != null;
                 RebuildSchemaPanel();
+                if (tab == 0) UpdateInspectorCopy();
+                ScheduleWorkspaceFit();
             }));
             Title = "Luminous · 流光壁纸";
             Icon = Images.Resource("icon.png", 64);
@@ -105,20 +116,23 @@ namespace Luminous
             using (var stream = Images.Open("Editor.xaml")) root = (Grid)XamlReader.Load(stream);
             Content = root;
             Get<Image>("Logo").Source = Icon;
+            var workspace = Get<Grid>("WorkspaceGrid");
+            workspace.SizeChanged += (o, e) => ScheduleWorkspaceFit();
             var host = Get<Grid>("Preview");
             host.Children.Add(preview);
             host.Children.Add(pins);
-            pins.Moved = () => preview.Render(draft,null);
+            pins.Moved = () => { preview.Render(draft,null); SyncApplyState(); };
             pins.Changed = () => { preview.Render(draft,null); Tools(); };
             host.SizeChanged += (o, e) => {
                 if (host.ActualWidth > 0 && host.ActualHeight > 0)
-                    host.Clip = new RectangleGeometry(new Rect(0, 0, host.ActualWidth, host.ActualHeight), 12, 12);
+                    host.Clip = new RectangleGeometry(new Rect(0, 0, host.ActualWidth, host.ActualHeight), 15, 15);
                 if (draft != null) pins.Show(draft, preview.ImageSource);
             };
             foreach (string title in new[] { "场景", "动效", "鼠标", "光照" })
             {
                 var tabs = Get<UniformGrid>("Tabs");
-                var b = new Button { Content = title, Tag = tabs.Children.Count, Margin = new Thickness(4,0,4,0) };
+                var b = new Button { Content = title, Tag = tabs.Children.Count, Margin = new Thickness(2,0,2,0),
+                    Height = 30, Padding = new Thickness(0), FontSize = 12.5, BorderThickness = new Thickness(1) };
                 b.Click += (o,e) => { tab = (int)b.Tag; Tools(); };
                 tabs.Children.Add(b);
             }
@@ -291,29 +305,47 @@ namespace Luminous
             var cards = Get<WrapPanel>("Cards");
             cards.Children.Clear();
             tiles.Clear();
+            selectionMarks.Clear();
+            Get<TextBlock>("LibraryMeta").Text =
+                (builtins.Count + store.Saved.Count) + " 款壁纸  ·  我的 " + store.Saved.Count;
+            var cardStyle = (Style)root.FindResource("CardButton");
             foreach (var item in builtins.Concat(store.Saved))
             {
-                var body = new StackPanel { Width = 166 };
-                var image = new CenterFillImage { Width = 166, Height = 100, Tag = "card:" + item.FileName };
-                image.Clip = new RectangleGeometry(new Rect(0, 0, 166, 100), 8, 8);
+                var body = new StackPanel { Width = 156 };
+                var image = new CenterFillImage { Width = 156, Height = 98, Tag = "card:" + item.FileName };
+                image.Clip = new RectangleGeometry(new Rect(0, 0, 156, 98), 9, 9);
                 try { image.Source = item.Picture(640); }
                 catch (Exception) { image.ToolTip = "图片读取失败"; }
                 body.Children.Add(image);
-                var caption = new Grid { Margin = new Thickness(6, 8, 6, 4) };
-                caption.Children.Add(new TextBlock { Text = item.Name, FontSize = 13,
+                var caption = new Grid { Margin = new Thickness(2, 7, 2, 0) };
+                caption.Children.Add(new TextBlock { Text = item.Name, FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold, Foreground = TextPrimary,
                     Margin = new Thickness(0, 0, 42, 0), TextTrimming = TextTrimming.CharacterEllipsis });
                 bool isBuiltin = builtins.Contains(item);
                 string builtinBadge = (item.Name != null && item.Name.StartsWith("摸鱼")) ? "摸鱼" : "旗舰";
                 string badge = item.Video ? "视频" : item.Package ? "场景包" : item.VivifiedPhoto ? "活体" : item.Web ? (isBuiltin ? builtinBadge : "HTML") : Effects[item.Effect];
-                caption.Children.Add(new TextBlock { Text = badge, FontSize = 12,
-                    Foreground = item.Dynamic ? Mint : Brushes.LightSteelBlue, HorizontalAlignment = HorizontalAlignment.Right });
+                caption.Children.Add(new TextBlock { Text = badge, FontSize = 11.5, FontWeight = FontWeights.SemiBold,
+                    Foreground = item.Dynamic ? Mint : StaticDot, HorizontalAlignment = HorizontalAlignment.Right });
                 body.Children.Add(caption);
-                var button = new Button { Height = 142, Content = body, ToolTip = item.Name,
-                    Background = new SolidColorBrush(Color.FromRgb(24, 28, 38)) };
+                var button = new Button { Height = 144, Content = body, ToolTip = item.Name, Style = cardStyle };
                 button.Click += (o, e) => Run(() => Select(item));
-                var tile = new Border { Tag = item, Width = 176, Height = 146, Child = button,
-                    CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(2), Margin = new Thickness(7) };
+                var mark = new Border {
+                    Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = Mint,
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 8, 8, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+                    Child = new TextBlock {
+                        Text = "✓", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = InkBrush,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                var layer = new Grid();
+                layer.Children.Add(button);
+                layer.Children.Add(mark);
+                var tile = new Border { Tag = item, Width = 172, Height = 148, Child = layer,
+                    CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2),
+                    BorderBrush = Brushes.Transparent, Margin = new Thickness(6) };
                 tiles.Add(tile);
+                selectionMarks[item] = mark;
                 cards.Children.Add(tile);
             }
         }
@@ -336,12 +368,26 @@ namespace Luminous
             Get<Button>("Delete").Visibility = builtins.Contains(selected) ? Visibility.Hidden : Visibility.Visible;
             foreach (var tile in tiles)
             {
-                tile.BorderBrush = tile.Tag == item ? Mint : Brushes.Transparent;
-                if (tile.Tag == item) tile.BringIntoView();
+                bool active = tile.Tag == item;
+                tile.BorderBrush = active ? Mint : Brushes.Transparent;
+                Border mark;
+                if (selectionMarks.TryGetValue((Scene)tile.Tag, out mark))
+                    mark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                if (active) tile.BringIntoView();
             }
             preview.Render(draft, image);
             Tools();
             Refresh();
+        }
+
+        void SyncTitleMeta()
+        {
+            if (draft == null) return;
+            string kind = selected != null && builtins.Contains(selected) ? "内置精选" : "我的壁纸";
+            string nature = draft.Video ? "视频" : draft.Package ? "场景包"
+                : draft.VivifiedPhoto ? "2.5D 活体" : draft.Dynamic ? "动态" : "静态";
+            Get<TextBlock>("TitleMeta").Text = kind + "  ·  " + nature;
+            Get<System.Windows.Shapes.Ellipse>("TitleDot").Fill = draft.Dynamic ? Mint : StaticDot;
         }
 
         void RebuildSchemaPanel()
@@ -350,49 +396,69 @@ namespace Luminous
             panel.Children.Clear();
             if (draft == null || !draft.Dynamic || currentSchema == null || currentSchema.Controls.Count == 0)
             {
+                bool vivified = draft != null && draft.VivifiedPhoto;
+                bool staticPhoto = draft != null && draft.StaticPhoto && !vivified;
                 var card = new Border {
                     Background = CardBg,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(14, 12, 14, 12),
-                    Margin = new Thickness(0, 4, 0, 0)
+                    BorderBrush = Stroke,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(14, 11, 14, 11),
+                    Margin = new Thickness(0, 2, 0, 0)
                 };
                 var info = new StackPanel();
+                string title = vivified ? "2.5D 活体画境已开启"
+                    : staticPhoto ? "让这张照片动起来" : "此壁纸没有专属场景选项";
+                string body = vivified ? "专属场景选项载入后可继续细调；也可以先切回静态图片模式。"
+                    : staticPhoto ? "加入 2.5D 景深视差、玻璃雨滴、丁达尔光束与景深时钟，让静态画面拥有呼吸感。"
+                    : "可以继续在「动效」「鼠标」和「光照」中调整画面气质。";
                 info.Children.Add(new TextBlock {
-                    Text = "静态照片 → 一键 2.5D 活体画境",
+                    Text = title,
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = Mint
+                    Foreground = (vivified || staticPhoto) ? Mint : TextPrimary
                 });
                 info.Children.Add(new TextBlock {
-                    Text = "一键为任意静态照片注入 2.5D 立体深度视差、玻璃雨滴、丁达尔体积光、景深时钟与音乐胶囊。",
+                    Text = body,
                     FontSize = 12,
                     Foreground = Muted,
                     TextWrapping = TextWrapping.Wrap,
-                    LineHeight = 18,
+                    LineHeight = 19,
                     Margin = new Thickness(0, 6, 0, 0)
                 });
-                if (draft != null && draft.StaticPhoto)
+                if (staticPhoto)
                 {
                     var vivBtn = new Button {
-                        Content = "✨ 一键开启 2.5D 活体画境",
-                        Width = 210,
-                        Height = 32,
+                        Content = "开启 2.5D 活体画境",
+                        Width = 176,
+                        Height = 30,
                         HorizontalAlignment = HorizontalAlignment.Left,
                         Margin = new Thickness(0, 10, 0, 0),
+                        Padding = new Thickness(0),
                         Background = Mint,
-                        Foreground = Brushes.Black,
-                        FontSize = 12.5
+                        BorderBrush = Mint,
+                        Foreground = InkBrush,
+                        FontSize = 12
                     };
-                    vivBtn.Click += (o, e) => {
-                        draft.Vivify = true;
-                        currentSchema = new SceneSchema();
-                        schemaFromPage = false;
-                        tab = 0;
-                        preview.Render(draft, null);
-                        Tools();
-                        Refresh();
-                    };
+                    vivBtn.Click += (o, e) => EnableVivify();
                     info.Children.Add(vivBtn);
+                }
+                else if (vivified)
+                {
+                    var backBtn = new Button {
+                        Content = "切回静态图片模式",
+                        Width = 148,
+                        Height = 28,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Margin = new Thickness(0, 8, 0, 0),
+                        Padding = new Thickness(0),
+                        Background = Gray,
+                        BorderBrush = Stroke,
+                        Foreground = TextPrimary,
+                        FontSize = 12
+                    };
+                    backBtn.Click += (o, e) => DisableVivify();
+                    info.Children.Add(backBtn);
                 }
                 card.Child = info;
                 panel.Children.Add(card);
@@ -421,7 +487,8 @@ namespace Luminous
                         Height = 30,
                         FontSize = 12,
                         Background = on ? Mint : Gray,
-                        Foreground = on ? Brushes.Black : Brushes.White
+                        BorderBrush = on ? Mint : Stroke,
+                        Foreground = on ? InkBrush : TextPrimary
                     };
                     Grid.SetColumn(btn, 1);
                     btn.Click += (o, e) => {
@@ -431,8 +498,10 @@ namespace Luminous
                         draft.SetProp(c.Id, nextVal);
                         btn.Content = !isOn ? "已开启" : "已关闭";
                         btn.Background = !isOn ? Mint : Gray;
-                        btn.Foreground = !isOn ? Brushes.Black : Brushes.White;
+                        btn.BorderBrush = !isOn ? Mint : Stroke;
+                        btn.Foreground = !isOn ? InkBrush : TextPrimary;
                         preview.SetSceneProps(draft.Props);
+                        SyncApplyState();
                     };
                     row.Children.Add(btn);
                     panel.Children.Add(row);
@@ -463,16 +532,19 @@ namespace Luminous
                             FontSize = 12,
                             Margin = new Thickness(3, 0, 3, 0),
                             Background = idx == activeIdx ? Mint : Gray,
-                            Foreground = idx == activeIdx ? Brushes.Black : Brushes.White
+                            BorderBrush = idx == activeIdx ? Mint : Stroke,
+                            Foreground = idx == activeIdx ? InkBrush : TextPrimary
                         };
                         b.Click += (o, e) => {
                             draft.SetProp(c.Id, idx.ToString());
                             for (int k = 0; k < groupButtons.Count; k++)
                             {
                                 groupButtons[k].Background = k == idx ? Mint : Gray;
-                                groupButtons[k].Foreground = k == idx ? Brushes.Black : Brushes.White;
+                                groupButtons[k].BorderBrush = k == idx ? Mint : Stroke;
+                                groupButtons[k].Foreground = k == idx ? InkBrush : TextPrimary;
                             }
                             preview.SetSceneProps(draft.Props);
+                            SyncApplyState();
                         };
                         groupButtons.Add(b);
                         grid.Children.Add(b);
@@ -502,7 +574,9 @@ namespace Luminous
                         Text = val + "%",
                         VerticalAlignment = VerticalAlignment.Center,
                         TextAlignment = TextAlignment.Right,
-                        FontSize = 13
+                        FontSize = 12.5,
+                        FontFamily = new FontFamily("Bahnschrift"),
+                        Foreground = TextPrimary
                     };
                     Grid.SetColumn(valueText, 2);
                     var slider = new Slider {
@@ -518,6 +592,7 @@ namespace Luminous
                         valueText.Text = v + "%";
                         draft.SetProp(c.Id, v.ToString());
                         preview.SetSceneProps(draft.Props);
+                        SyncApplyState();
                     };
                     row.Children.Add(slider);
                     row.Children.Add(valueText);
@@ -532,20 +607,115 @@ namespace Luminous
                     Height = 28,
                     HorizontalAlignment = HorizontalAlignment.Left,
                     Margin = new Thickness(0, 6, 0, 4),
+                    Padding = new Thickness(0),
                     Background = Gray,
-                    Foreground = Brushes.White,
+                    BorderBrush = Stroke,
+                    Foreground = TextPrimary,
                     FontSize = 12
                 };
-                backBtn.Click += (o, e) => {
-                    draft.Vivify = false;
-                    currentSchema = new SceneSchema();
-                    schemaFromPage = false;
-                    preview.Render(draft, draft.Picture(2560));
-                    Tools();
-                    Refresh();
-                };
+                backBtn.Click += (o, e) => DisableVivify();
                 panel.Children.Add(backBtn);
             }
+        }
+
+        void EnableVivify()
+        {
+            draft.Vivify = true;
+            currentSchema = new SceneSchema();
+            schemaFromPage = false;
+            tab = 0;
+            preview.Render(draft, null);
+            Tools();
+            Refresh();
+        }
+
+        void DisableVivify()
+        {
+            draft.Vivify = false;
+            currentSchema = new SceneSchema();
+            schemaFromPage = false;
+            preview.Render(draft, draft.Picture(2560));
+            Tools();
+            Refresh();
+        }
+
+        void UpdateInspectorCopy()
+        {
+            string title, hint;
+            if (tab == 0)
+            {
+                title = "场景选项";
+                if (draft == null) hint = "从左侧选择一张壁纸开始";
+                else if (draft.VivifiedPhoto && (currentSchema == null || currentSchema.Controls.Count == 0))
+                    hint = "正在载入专属选项，或可切回静态图片模式";
+                else if (draft.StaticPhoto && !draft.VivifiedPhoto)
+                    hint = "为静态照片加入景深、光线与动态层次";
+                else if (currentSchema != null && currentSchema.Controls.Count > 0)
+                    hint = "这份壁纸的专属设置，改动会实时呈现在预览中";
+                else hint = "切换到「动效」「鼠标」或「光照」，继续调整画面气质";
+            }
+            else if (tab == 1)
+            {
+                title = "氛围动效";
+                hint = "选择粒子效果，再用滑杆调整速度与强度";
+            }
+            else if (tab == 2)
+            {
+                title = "鼠标交互";
+                hint = "决定指针在画面中留下怎样的轨迹与视角反馈";
+            }
+            else
+            {
+                title = "光照氛围";
+                hint = "调整整体明暗，点选画面中的光源后继续编辑";
+            }
+            Get<TextBlock>("PanelTitle").Text = title;
+            Get<TextBlock>("PanelHint").Text = hint;
+        }
+
+        void ScheduleWorkspaceFit()
+        {
+            if (workspaceFitQueued) return;
+            workspaceFitQueued = true;
+            Dispatcher.BeginInvoke(new Action(() => {
+                workspaceFitQueued = false;
+                FitWorkspace();
+            }), DispatcherPriority.Loaded);
+        }
+
+        double DesiredInspectorHeight()
+        {
+            if (tab != 0) return 196;
+            var schemaScroll = Get<ScrollViewer>("SchemaScroll");
+            double content = schemaScroll.ExtentHeight;
+            if (content <= 0)
+            {
+                var schemaPanel = Get<StackPanel>("SchemaPanel");
+                double width = Math.Max(120, schemaScroll.ActualWidth - 8);
+                schemaPanel.Measure(new Size(width, double.PositiveInfinity));
+                content = schemaPanel.DesiredSize.Height;
+            }
+            // Inspector border (2) + vertical padding (20) + header row (26).
+            return Math.Ceiling(content + 48);
+        }
+
+        void FitWorkspace()
+        {
+            var workspace = Get<Grid>("WorkspaceGrid");
+            double available = workspace.ActualHeight - 48 - 54;
+            if (available <= 0) return;
+            double desired = DesiredInspectorHeight();
+            // Keep the familiar default/minimum proportions as the lower bound;
+            // extra height first makes the inspector fit its menu exactly, then
+            // flows back into the preview so no empty strip is left behind.
+            double previewMin = Math.Max(184, Math.Min(286, available - 196));
+            double inspector = desired + previewMin <= available ? desired : available - previewMin;
+            inspector = Math.Round(Math.Max(120, Math.Min(inspector, available - 120)));
+            double preview = Math.Max(120, available - inspector);
+            workspace.RowDefinitions[0].Height = new GridLength(preview);
+            var card = Get<Border>("InspectorCard");
+            card.Height = inspector;
+            card.VerticalAlignment = VerticalAlignment.Top;
         }
 
         void Tools()
@@ -554,6 +724,8 @@ namespace Luminous
             var schemaScroll = Get<ScrollViewer>("SchemaScroll");
             var buttons = Get<UniformGrid>("Effects");
             var bars = Get<Grid>("Bars");
+            UpdateInspectorCopy();
+            SyncTitleMeta();
             if (tab == 0)
             {
                 pins.Visibility = Visibility.Collapsed;
@@ -564,6 +736,7 @@ namespace Luminous
                 RebuildSchemaPanel();
                 changing = false;
                 Highlight();
+                ScheduleWorkspaceFit();
                 return;
             }
             int sub = tab - 1;
@@ -581,7 +754,8 @@ namespace Luminous
             foreach (string title in Options[sub])
             {
                 var b = new Button { Content = title, Tag = buttons.Children.Count,
-                    Height = 30, Margin = new Thickness(4,3,4,3) };
+                    Height = 30, Margin = new Thickness(4,3,4,3), Padding = new Thickness(0),
+                    FontSize = 12, BorderThickness = new Thickness(1) };
                 b.IsEnabled = sub != 2 || (int)b.Tag != 0 || CurrentLight != null;
                 b.Click += (o,e) => {
                     if (sub == 0) draft.Effect = (int)b.Tag;
@@ -615,6 +789,7 @@ namespace Luminous
             last.Value = sub == 1 ? draft.Depth : draft.Light;
             changing = false;
             Highlight();
+            ScheduleWorkspaceFit();
         }
 
         void Highlight()
@@ -622,10 +797,15 @@ namespace Luminous
             foreach (Button b in Get<UniformGrid>("Tabs").Children)
             {
                 bool active = (int)b.Tag == tab;
-                b.Background = active ? Mint : Gray;
-                b.Foreground = active ? Brushes.Black : Brushes.White;
+                b.Background = active ? Mint : Brushes.Transparent;
+                b.BorderBrush = active ? Mint : Brushes.Transparent;
+                b.Foreground = active ? InkBrush : TextSecondary;
             }
-            if (tab == 0) return;
+            if (tab == 0)
+            {
+                SyncApplyState();
+                return;
+            }
             int sub = tab - 1;
             Get<TextBlock>("Rate").Text = Get<Slider>("Speed").Value + "%";
             Get<TextBlock>("Opacity").Text = Get<Slider>("Strength").Value + "%";
@@ -635,8 +815,10 @@ namespace Luminous
             {
                 bool active = (int)b.Tag == selectedOption;
                 b.Background = active ? Mint : Gray;
-                b.Foreground = active ? Brushes.Black : Brushes.White;
+                b.BorderBrush = active ? Mint : Stroke;
+                b.Foreground = active ? InkBrush : TextPrimary;
             }
+            SyncApplyState();
         }
 
         void Adjust()
@@ -831,9 +1013,28 @@ namespace Luminous
         bool IsMatchingActive(Scene scene)
         {
             if (scene == null || store.Active == null) return false;
-            return string.Equals(store.Active.FileName, scene.FileName, StringComparison.OrdinalIgnoreCase)
-                && store.Active.VivifiedPhoto == scene.VivifiedPhoto
-                && store.Active.PropsEqual(scene);
+            var active = store.Active;
+            if (!string.Equals(active.FileName, scene.FileName, StringComparison.OrdinalIgnoreCase)
+                || active.Vivify != scene.Vivify
+                || active.Effect != scene.Effect
+                || active.Speed != scene.Speed
+                || active.Strength != scene.Strength
+                || active.Light != scene.Light
+                || active.Trail != scene.Trail
+                || active.TrailSize != scene.TrailSize
+                || active.Length != scene.Length
+                || active.Depth != scene.Depth
+                || active.Glow != scene.Glow
+                || active.Radius != scene.Radius
+                || active.Lamp != scene.Lamp
+                || !active.PropsEqual(scene))
+                return false;
+            var a = active.Points ?? new List<PointLight>();
+            var b = scene.Points ?? new List<PointLight>();
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (a[i] == null || b[i] == null || !a[i].Matches(b[i])) return false;
+            return true;
         }
 
         void ReportError(Exception ex)
@@ -989,6 +1190,16 @@ namespace Luminous
             Refresh();
         }
 
+        void SyncApplyState()
+        {
+            if (draft == null) return;
+            bool applied = desktop.Attached && IsMatchingActive(draft);
+            Get<System.Windows.Shapes.Ellipse>("ApplyDot").Fill = applied ? Mint : Pending;
+            var label = Get<TextBlock>("ApplyState");
+            label.Text = applied ? "已应用" : "未应用";
+            label.Foreground = applied ? Mint : Pending;
+        }
+
         void Refresh()
         {
             var powerStatus = Forms.SystemInformation.PowerStatus;
@@ -1009,6 +1220,10 @@ namespace Luminous
             string fallbackStatus = store.Active == null ? "当前使用系统壁纸"
                 : desktop.Attached ? mode + "  ·  " + store.Active.Name : "桌面未连接，请重新应用";
             Get<TextBlock>("Status").Text = statusNotice ?? fallbackStatus;
+            Brush statusBrush = store.Active == null || !desktop.Attached ? IdleDot
+                : (store.Paused || focusPause || suspended) ? Pending : Mint;
+            Get<System.Windows.Shapes.Ellipse>("StatusDot").Fill = statusBrush;
+            if (draft != null) SyncApplyState();
 
             bool desktopRunning = desktop.Attached && !(suspended || focusPause || store.Paused)
                 && store.Active != null && store.Active.Dynamic;

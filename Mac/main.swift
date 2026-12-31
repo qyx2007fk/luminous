@@ -1,11 +1,22 @@
 import AppKit
 import UniformTypeIdentifiers
 
-let ink = NSColor(srgbRed: 0.06, green: 0.075, blue: 0.105, alpha: 1)
-let surfaceColor = NSColor(srgbRed: 0.095, green: 0.11, blue: 0.15, alpha: 1)
-let control = NSColor(srgbRed: 0.155, green: 0.18, blue: 0.23, alpha: 1)
-let muted = NSColor(srgbRed: 0.65, green: 0.7, blue: 0.78, alpha: 1)
-let mint = NSColor(srgbRed: 0.46, green: 0.91, blue: 0.8, alpha: 1)
+let ink = NSColor(srgbRed: 0.043, green: 0.067, blue: 0.098, alpha: 1)
+let surfaceColor = NSColor(srgbRed: 0.075, green: 0.106, blue: 0.15, alpha: 1)
+let control = NSColor(srgbRed: 0.133, green: 0.188, blue: 0.251, alpha: 1)
+let controlBorder = NSColor(srgbRed: 0.165, green: 0.227, blue: 0.302, alpha: 1)
+let muted = NSColor(srgbRed: 0.651, green: 0.71, blue: 0.78, alpha: 1)
+let mint = NSColor(srgbRed: 0.486, green: 0.922, blue: 0.816, alpha: 1)
+let textPrimary = NSColor(srgbRed: 0.95, green: 0.965, blue: 0.98, alpha: 1)
+let pending = NSColor(srgbRed: 0.941, green: 0.745, blue: 0.478, alpha: 1)
+let idleDot = NSColor(srgbRed: 0.494, green: 0.561, blue: 0.643, alpha: 1)
+let staticDot = NSColor(srgbRed: 0.608, green: 0.722, blue: 0.839, alpha: 1)
+let lineColor = NSColor(srgbRed: 0.153, green: 0.208, blue: 0.282, alpha: 1)
+let railColor = NSColor(srgbRed: 0.051, green: 0.078, blue: 0.114, alpha: 1)
+let cardColor = NSColor(srgbRed: 0.094, green: 0.137, blue: 0.184, alpha: 1)
+let inspectorColor = NSColor(srgbRed: 0.059, green: 0.09, blue: 0.133, alpha: 1)
+let statusColor = NSColor(srgbRed: 0.067, green: 0.102, blue: 0.145, alpha: 1)
+let hintColor = NSColor(srgbRed: 0.51, green: 0.58, blue: 0.667, alpha: 1)
 
 class Surface: NSView {
     override var isFlipped: Bool { true }
@@ -32,16 +43,31 @@ extension NSView {
 }
 
 final class Pill: NSButton {
+    enum Variant { case solid, ghost }
+    var variant: Variant = .solid
+
     func update(_ active: Bool) {
-        style(active ? mint : control, radius: 8)
-        contentTintColor = active ? ink : .white
+        let foreground: NSColor
+        switch variant {
+        case .solid:
+            style(active ? mint : control, radius: 9)
+            layer?.borderWidth = 1
+            layer?.borderColor = (active ? mint : controlBorder).cgColor
+            foreground = active ? ink : textPrimary
+        case .ghost:
+            style(active ? mint : .clear, radius: 9)
+            layer?.borderWidth = active ? 0 : 1
+            layer?.borderColor = (active ? NSColor.clear : lineColor).cgColor
+            foreground = active ? ink : muted
+        }
+        contentTintColor = foreground
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: active ? ink : NSColor.white,
+            .foregroundColor: foreground,
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold)
         ])
     }
     override func highlight(_ flag: Bool) {
-        alphaValue = flag ? 0.68 : 1
+        alphaValue = flag ? 0.7 : 1
     }
 }
 
@@ -66,10 +92,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                           backing: .buffered, defer: false)
     let root = Surface(frame: NSRect(x: 0, y: 0, width: 990, height: 658))
     let rightPanel = Surface(frame: NSRect(x: 416, y: 66, width: 574, height: 592))
-    let scroll = NSScrollView(frame: NSRect(x: 19, y: 136, width: 390, height: 508))
+    let inspector = Surface()
+    let tabsRail = Surface()
+    let statusBar = Surface()
+    let statusDot = Surface()
+    let titleDot = Surface()
+    let applyDot = Surface()
+    let scroll = NSScrollView(frame: NSRect(x: 15, y: 144, width: 394, height: 498))
     let cards = Surface()
     var cardViews = [Surface]()
     var tiles = [NSButton]()
+    var checkMarks = [Surface]()
     var options = [Pill]()
     var tabs = [Pill]()
     var tab = 0 // 0: 场景, 1: 动效, 2: 鼠标, 3: 光照
@@ -77,12 +110,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let schemaHost = Surface()
     var schemaValueLabels = [String: NSTextField]()
     var schemaPills = [String: [Pill]]()
+    var schemaNaturalHeight: CGFloat = 150
     let pins = LightEditor()
     var labels = [NSTextField]()
     var bars = [NSSlider]()
     var values = [NSTextField]()
     let preview = Canvas(NSRect(x: 443, y: 90, width: 520, height: 292))
     var name: NSTextField!
+    var titleMeta: NSTextField!
+    var panelTitle: NSTextField!
+    var panelHint: NSTextField!
+    var libraryMeta: NSTextField!
+    var applyState: NSTextField!
     var status: NSTextField!
     var pause: Pill!
     var settingsBtn: Pill!
@@ -102,9 +141,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var statusNoticeToken = 0
 
     @discardableResult
-    func button(_ text: String, _ frame: NSRect, _ action: Selector, primary: Bool = false) -> Pill {
+    func button(_ text: String, _ frame: NSRect, _ action: Selector, primary: Bool = false,
+                variant: Pill.Variant = .solid) -> Pill {
         let b = Pill(title: text, target: self, action: action)
         b.isBordered = false
+        b.variant = variant
         b.frame = frame
         b.update(primary)
         root.addSubview(b)
@@ -167,29 +208,57 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         editor.center()
         root.style(ink)
         rightPanel.style(surfaceColor)
+        rightPanel.layer!.borderColor = lineColor.cgColor
+        rightPanel.layer!.borderWidth = 1
         root.addSubview(rightPanel)
-        let icon = NSImageView(frame: NSRect(x: 95, y: 17, width: 32, height: 32))
+        let icon = NSImageView(frame: NSRect(x: 95, y: 17, width: 34, height: 34))
         icon.image = NSImage(contentsOf: assets.appendingPathComponent("icon.png"))
         root.addSubview(icon)
-        root.label("Luminous", NSRect(x: 136, y: 19, width: 121, height: 30), 22, .white, .bold)
-        root.label("流光壁纸", NSRect(x: 256, y: 25, width: 79, height: 23), 14, muted)
-        status = root.label("", NSRect(x: 338, y: 24, width: 436, height: 22), 13, mint)
-        status.alignment = .right
+        root.label("Luminous", NSRect(x: 138, y: 16, width: 112, height: 28), 21, textPrimary, .bold)
+        let brandDivider = Surface(frame: NSRect(x: 249, y: 22, width: 1, height: 14))
+        brandDivider.style(lineColor)
+        root.addSubview(brandDivider)
+        root.label("流光壁纸", NSRect(x: 261, y: 20, width: 72, height: 21), 12.5, muted)
+        root.label("LIGHT & MOTION", NSRect(x: 139, y: 40, width: 130, height: 12), 9.5,
+                   NSColor(srgbRed: 0.38, green: 0.463, blue: 0.553, alpha: 1))
+        statusBar.style(statusColor, radius: 17)
+        statusBar.layer!.borderColor = lineColor.cgColor
+        statusBar.layer!.borderWidth = 1
+        root.addSubview(statusBar)
+        statusDot.style(mint, radius: 3.5)
+        root.addSubview(statusDot)
+        status = root.label("", NSRect(x: 475, y: 23, width: 258, height: 22), 12.5,
+                            NSColor(srgbRed: 0.8, green: 0.847, blue: 0.898, alpha: 1))
+        status.alignment = .left
         settingsBtn = button("设置", NSRect(x: 787, y: 16, width: 72, height: 34), #selector(openSettings))
         pause = button("暂停播放", NSRect(x: 867, y: 16, width: 96, height: 34), #selector(toggle))
-        root.label("壁纸库", NSRect(x: 24, y: 85, width: 150, height: 32), 22, .white, .bold)
-        importBtn = button("＋ 导入壁纸", NSRect(x: 245, y: 83, width: 145, height: 35), #selector(importImage))
+        root.label("壁纸库", NSRect(x: 24, y: 82, width: 150, height: 34), 24, textPrimary, .semibold)
+        libraryMeta = root.label("", NSRect(x: 25, y: 114, width: 190, height: 17), 11.5, muted)
+        importBtn = button("＋ 导入壁纸", NSRect(x: 245, y: 83, width: 132, height: 34), #selector(importImage))
+        importBtn.style(NSColor(srgbRed: 0.09, green: 0.165, blue: 0.169, alpha: 1), radius: 9)
+        importBtn.layer!.borderWidth = 1
+        importBtn.layer!.borderColor = NSColor(srgbRed: 0.231, green: 0.443, blue: 0.427, alpha: 1).cgColor
+        importBtn.attributedTitle = NSAttributedString(string: "＋ 导入壁纸", attributes: [
+            .foregroundColor: NSColor(srgbRed: 0.612, green: 0.941, blue: 0.871, alpha: 1),
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold)
+        ])
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = cards
         root.addSubview(scroll)
 
-        preview.layer!.cornerRadius = 13
+        preview.layer!.cornerRadius = 16
+        preview.layer!.borderWidth = 1
+        preview.layer!.borderColor = controlBorder.cgColor
         preview.onSchema = { [weak self] schema in
             guard let self else { return }
             self.currentSchema = schema
             self.rebuildSchemaPanel()
+            if self.tab == 0 {
+                self.updateInspectorCopy()
+                self.fitWorkspaceLayout(self.layoutMetrics())
+            }
         }
         root.addSubview(preview)
         pins.frame = preview.frame
@@ -199,13 +268,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.display(nil)
         }
         root.addSubview(pins)
-        name = root.label("", NSRect(x: 443, y: 399, width: 170, height: 30), 17, .white, .semibold)
-        remove = button("删除", NSRect(x: 608, y: 394, width: 56, height: 32), #selector(deleteCopy))
+        name = root.label("", NSRect(x: 443, y: 332, width: 180, height: 26), 18, textPrimary, .semibold)
+        titleMeta = root.label("", NSRect(x: 443, y: 358, width: 180, height: 16), 11.5, muted)
+        titleDot.style(mint, radius: 3)
+        root.addSubview(titleDot)
+        remove = button("删除", NSRect(x: 608, y: 338, width: 46, height: 28), #selector(deleteCopy), variant: .ghost)
+        tabsRail.style(railColor, radius: 11)
+        tabsRail.layer!.borderColor = lineColor.cgColor
+        tabsRail.layer!.borderWidth = 1
+        root.addSubview(tabsRail)
         for (i, title) in ["场景", "动效", "鼠标", "光照"].enumerated() {
-            let b = button(title, NSRect(x: 690 + i * 68, y: 394, width: 62, height: 32), #selector(changeTab(_:)))
+            let b = button(title, NSRect(x: 690 + i * 68, y: 336, width: 62, height: 32),
+                           #selector(changeTab(_:)), variant: .ghost)
             b.tag = i
             tabs.append(b)
         }
+        inspector.style(inspectorColor, radius: 14)
+        inspector.layer!.borderColor = lineColor.cgColor
+        inspector.layer!.borderWidth = 1
+        root.addSubview(inspector)
+        panelTitle = root.label("场景选项", NSRect(x: 443, y: 382, width: 60, height: 20), 13, textPrimary, .semibold)
+        panelHint = root.label("", NSRect(x: 519, y: 383, width: 340, height: 18), 11.5, hintColor, .regular)
         schemaScroll.drawsBackground = false
         schemaScroll.hasVerticalScroller = true
         schemaScroll.scrollerStyle = .overlay
@@ -230,10 +313,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             value.alignment = .right
             values.append(value)
         }
-        resetBtn = button("重置", NSRect(x: 443, y: 596, width: 64, height: 40), #selector(reset))
-        saveBtn = button("保存副本", NSRect(x: 623, y: 596, width: 92, height: 40), #selector(saveCopy))
-        lockBtn = button("锁屏壁纸 ▾", NSRect(x: 725, y: 596, width: 104, height: 40), #selector(openLockScreenMenu(_:)))
-        applyBtn = button("应用到桌面", NSRect(x: 839, y: 596, width: 124, height: 40), #selector(apply), primary: true)
+        resetBtn = button("重置", NSRect(x: 443, y: 596, width: 58, height: 38), #selector(reset))
+        applyDot.style(pending, radius: 3)
+        root.addSubview(applyDot)
+        applyState = root.label("未应用", NSRect(x: 525, y: 605, width: 44, height: 18), 11.5, pending, .regular)
+        saveBtn = button("保存副本", NSRect(x: 623, y: 596, width: 88, height: 38), #selector(saveCopy))
+        lockBtn = button("锁屏壁纸 ▾", NSRect(x: 719, y: 596, width: 102, height: 38), #selector(openLockScreenMenu(_:)))
+        applyBtn = button("应用到桌面", NSRect(x: 829, y: 596, width: 122, height: 38), #selector(apply), primary: true)
 
         // Sync launchAtLogin flag with actual LaunchAgent file state
         if data.config.launchAtLogin != LaunchAgent.isEnabled {
@@ -295,8 +381,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let w = max(920, size.width)
         let h = max(640, size.height)
         let splitX = max(416, min(floor(w * 0.42), w - 540))
-        let rx = splitX + 27
-        let rw = w - splitX - 54
+        let rx = splitX + 24
+        let rw = w - splitX - 48
         return (w, h, splitX, rx, rw)
     }
 
@@ -312,6 +398,51 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func fitWorkspaceLayout(_ m: (w: CGFloat, h: CGFloat, splitX: CGFloat, rx: CGFloat, rw: CGFloat)) {
+        // Baseline proportions stay untouched on default/minimum windows.
+        // Extra height first makes the inspector fit its menu exactly, then
+        // returns to the preview so no empty strip is left below the panel.
+        let previewMin = min(300, max(200, m.h - 420))
+        let available = m.h - 224
+        let desired = tab == 0 ? schemaNaturalHeight + 44 : 196
+        var inspectorH = desired + previewMin <= available ? desired : available - previewMin
+        inspectorH = max(120, min(inspectorH, available - 120))
+        let previewH = max(120, available - inspectorH)
+        preview.frame = NSRect(x: m.rx, y: 82, width: m.rw, height: previewH)
+        preview.needsLayout = true
+        preview.layoutSubtreeIfNeeded()
+        pins.frame = preview.frame
+
+        let titleTop = 82 + previewH + 12
+        let tabW: CGFloat = 62
+        let tabGap: CGFloat = 6
+        let tabsTotal = CGFloat(tabs.count) * tabW + CGFloat(tabs.count - 1) * tabGap
+        let railW = tabsTotal + 6
+        let tabsX = m.rx + m.rw - railW
+        tabsRail.frame = NSRect(x: tabsX, y: titleTop + 2, width: railW, height: 38)
+        let nameWidth = max(80, tabsX - 54 - m.rx - 10)
+        name.frame = NSRect(x: m.rx, y: titleTop - 1, width: nameWidth, height: 26)
+        titleMeta.frame = NSRect(x: m.rx + 12, y: titleTop + 24,
+                                 width: max(60, nameWidth - 12), height: 16)
+        titleDot.frame = NSRect(x: m.rx, y: titleTop + 29, width: 6, height: 6)
+        remove.frame = NSRect(x: tabsX - 54, y: titleTop + 5, width: 46, height: 28)
+        for (i, b) in tabs.enumerated() {
+            b.frame = NSRect(x: tabsX + 3 + CGFloat(i) * (tabW + tabGap), y: titleTop + 5,
+                             width: tabW, height: 32)
+        }
+        let inspectorTop = titleTop + 54
+        inspector.frame = NSRect(x: m.rx, y: inspectorTop, width: m.rw, height: inspectorH)
+        panelTitle.frame = NSRect(x: m.rx + 16, y: inspectorTop + 9, width: 60, height: 19)
+        panelHint.frame = NSRect(x: m.rx + 86, y: inspectorTop + 10,
+                                 width: max(80, m.rw - 102), height: 18)
+        schemaScroll.frame = NSRect(x: m.rx + 14, y: inspectorTop + 32, width: m.rw - 28,
+                                    height: max(1, inspectorH - 44))
+        if tab == 0 {
+            schemaHost.frame = NSRect(x: 0, y: 0, width: schemaScroll.frame.width,
+                                      height: max(schemaScroll.frame.height, schemaNaturalHeight))
+        }
+    }
+
     func layoutEditor() {
         guard pause != nil else { return }
         let m = layoutMetrics()
@@ -319,32 +450,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rightPanel.frame = NSRect(x: m.splitX, y: 66, width: m.w - m.splitX, height: m.h - 66)
         pause.frame = NSRect(x: m.w - 123, y: 16, width: 96, height: 34)
         settingsBtn.frame = NSRect(x: m.w - 203, y: 16, width: 72, height: 34)
-        status.frame = NSRect(x: 338, y: 24, width: max(120, m.w - 556), height: 22)
-        importBtn.frame = NSRect(x: m.splitX - 171, y: 83, width: 145, height: 35)
-        scroll.frame = NSRect(x: 19, y: 136, width: m.splitX - 26, height: m.h - 150)
+        let statusW: CGFloat = 300
+        let statusX = m.w - 203 - 12 - statusW
+        statusBar.frame = NSRect(x: statusX, y: 16, width: statusW, height: 34)
+        statusDot.frame = NSRect(x: statusX + 14, y: 29, width: 7, height: 7)
+        status.frame = NSRect(x: statusX + 29, y: 23, width: statusW - 42, height: 22)
+        importBtn.frame = NSRect(x: m.splitX - 152, y: 83, width: 132, height: 34)
+        libraryMeta.frame = NSRect(x: 25, y: 114, width: 190, height: 17)
+        scroll.frame = NSRect(x: 15, y: 143, width: m.splitX - 22, height: m.h - 161)
         layoutCards()
 
-        let previewH = max(220, m.h - 366)
-        preview.frame = NSRect(x: m.rx, y: 90, width: m.rw, height: previewH)
-        preview.needsLayout = true
-        preview.layoutSubtreeIfNeeded()
-        pins.frame = preview.frame
-
-        let rowY = m.h - 264
-        let tabW: CGFloat = 62
-        let tabGap: CGFloat = 6
-        let tabsTotal = CGFloat(tabs.count) * tabW + CGFloat(tabs.count - 1) * tabGap
-        let tabsX = m.rx + m.rw - tabsTotal
-        name.frame = NSRect(x: m.rx, y: rowY + 5, width: max(80, tabsX - m.rx - 74), height: 30)
-        remove.frame = NSRect(x: tabsX - 66, y: rowY, width: 56, height: 32)
-        for (i, b) in tabs.enumerated() {
-            b.frame = NSRect(x: tabsX + CGFloat(i) * (tabW + tabGap), y: rowY, width: tabW, height: 32)
-        }
-        schemaScroll.frame = NSRect(x: m.rx, y: m.h - 224, width: m.rw, height: 152)
-        resetBtn.frame = NSRect(x: m.rx, y: m.h - 62, width: 64, height: 40)
-        saveBtn.frame = NSRect(x: m.rx + m.rw - 340, y: m.h - 62, width: 92, height: 40)
-        lockBtn.frame = NSRect(x: m.rx + m.rw - 238, y: m.h - 62, width: 104, height: 40)
-        applyBtn.frame = NSRect(x: m.rx + m.rw - 124, y: m.h - 62, width: 124, height: 40)
+        fitWorkspaceLayout(m)
+        let footerY = m.h - 62
+        resetBtn.frame = NSRect(x: m.rx, y: footerY, width: 58, height: 38)
+        applyDot.frame = NSRect(x: m.rx + 70, y: footerY + 16, width: 6, height: 6)
+        applyState.frame = NSRect(x: m.rx + 82, y: footerY + 10, width: 44, height: 18)
+        saveBtn.frame = NSRect(x: m.rx + m.rw - 328, y: footerY, width: 88, height: 38)
+        lockBtn.frame = NSRect(x: m.rx + m.rw - 232, y: footerY, width: 102, height: 38)
+        applyBtn.frame = NSRect(x: m.rx + m.rw - 122, y: footerY, width: 122, height: 38)
         tools()
     }
 
@@ -352,18 +475,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         cards.subviews = []
         cardViews = []
         tiles = []
+        checkMarks = []
+        libraryMeta.stringValue = "\(scenes.count) 款壁纸  ·  我的 \(data.saved.count)"
         for (i, scene) in scenes.enumerated() {
             let card = Surface(frame: NSRect(x: 0, y: 0, width: 176, height: 146))
-            card.style(surfaceColor, radius: 11)
+            card.style(cardColor, radius: 13)
+            card.layer!.borderWidth = 0
+            card.layer!.borderColor = NSColor.clear.cgColor
             cards.addSubview(card)
             cardViews.append(card)
             let picture = NSView(frame: NSRect(x: 5, y: 5, width: 166, height: 100))
-            picture.style(ink, radius: 8)
+            picture.style(ink, radius: 9)
             picture.layer!.masksToBounds = true
             picture.layer!.contentsGravity = .resizeAspectFill
             picture.layer!.contents = scene.picture(size: 640)
             card.addSubview(picture)
-            card.label(scene.name, NSRect(x: 11, y: 114, width: 107, height: 21), 13)
+            card.label(scene.name, NSRect(x: 11, y: 113, width: 107, height: 21), 12.5, textPrimary, .semibold)
             let badgeText: String
             if scene.isVideo { badgeText = "视频" }
             else if scene.isPackage { badgeText = "场景包" }
@@ -371,9 +498,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             else if scene.isWeb { badgeText = i < originals.count ? (scene.name.hasPrefix("摸鱼") ? "摸鱼" : "旗舰") : "HTML" }
             else { badgeText = effects[scene.effect] }
             let badge = card.label(badgeText,
-                                   NSRect(x: 118, y: 115, width: 50, height: 19), 12,
+                                   NSRect(x: 118, y: 114, width: 50, height: 19), 12,
                                    scene.isDynamic ? mint : muted)
             badge.alignment = .right
+            let mark = Surface(frame: NSRect(x: 148, y: 7, width: 20, height: 20))
+            mark.style(mint, radius: 10)
+            let tick = mark.label("✓", NSRect(x: 0, y: 2, width: 20, height: 16), 11, ink, .bold)
+            tick.alignment = .center
+            mark.isHidden = true
+            card.addSubview(mark)
+            checkMarks.append(mark)
             let hit = NSButton(title: "", target: self, action: #selector(pick(_:)))
             hit.frame = card.bounds
             hit.tag = i
@@ -397,8 +531,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         preview.editingLights = false
         currentSchema = draft.isDynamic ? .universalDefault : SceneSchema(interactive: false, controls: [])
         for b in tiles {
-            b.superview?.layer?.borderColor = mint.cgColor
-            b.superview?.layer?.borderWidth = b.tag == i ? 2 : 0
+            let active = b.tag == i
+            b.superview?.layer?.borderColor = (active ? mint : NSColor.clear).cgColor
+            b.superview?.layer?.borderWidth = active ? 2 : 0
+        }
+        for (index, mark) in checkMarks.enumerated() {
+            mark.isHidden = index != i
         }
         cards.scrollToVisible(tiles[i].superview!.frame)
         display(draft.picture(size: 2560))
@@ -406,6 +544,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func display(_ image: CGImage?) {
         name.stringValue = draft.name
+        let kind = selection < originals.count ? "内置精选" : "我的壁纸"
+        let nature: String
+        if draft.isVideo { nature = "视频" }
+        else if draft.isPackage { nature = "场景包" }
+        else if draft.isVivifiedPhoto { nature = "2.5D 活体" }
+        else if draft.isDynamic { nature = "动态" }
+        else { nature = "静态" }
+        titleMeta.stringValue = "\(kind)  ·  \(nature)"
+        titleDot.layer?.backgroundColor = (draft.isDynamic ? mint : staticDot).cgColor
         remove.isHidden = selection < originals.count
         preview.render(draft, image: image)
         tools()
@@ -426,12 +573,30 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if currentSchema.controls.isEmpty {
             schemaHost.frame = NSRect(x: 0, y: 0, width: w, height: max(schemaScroll.frame.height, 136))
-            let box = Surface(frame: NSRect(x: 0, y: 4, width: w, height: 124))
-            box.style(ink, radius: 10)
+            let vivified = draft.isVivifiedPhoto
+            let staticPhoto = draft.isStaticPhoto && !vivified
+            let boxHeight: CGFloat = (vivified || staticPhoto) ? 124 : 96
+            let box = Surface(frame: NSRect(x: 0, y: 2, width: w, height: boxHeight))
+            box.style(cardColor, radius: 12)
+            box.layer!.borderColor = lineColor.cgColor
+            box.layer!.borderWidth = 1
             schemaHost.addSubview(box)
-            box.label("静态照片 → 一键 2.5D 活体画境", NSRect(x: 16, y: 12, width: w - 32, height: 20), 13, mint, .semibold)
-            let note = NSTextField(wrappingLabelWithString: "一键为任意静态照片注入 2.5D 立体深度视差、玻璃雨滴、丁达尔体积光、景深时钟与音乐胶囊。")
-            note.frame = NSRect(x: 16, y: 36, width: w - 32, height: 34)
+            let title: String
+            let body: String
+            if vivified {
+                title = "2.5D 活体画境已开启"
+                body = "专属场景选项载入后可继续细调；也可以先切回静态图片模式。"
+            } else if staticPhoto {
+                title = "让这张照片动起来"
+                body = "加入 2.5D 景深视差、玻璃雨滴、丁达尔光束与景深时钟，让静态画面拥有呼吸感。"
+            } else {
+                title = "此壁纸没有专属场景选项"
+                body = "可以继续在「动效」「鼠标」和「光照」中调整画面气质。"
+            }
+            box.label(title, NSRect(x: 14, y: 11, width: w - 28, height: 20), 13,
+                      (vivified || staticPhoto) ? mint : textPrimary, .semibold)
+            let note = NSTextField(wrappingLabelWithString: body)
+            note.frame = NSRect(x: 14, y: 35, width: w - 28, height: 38)
             note.font = .systemFont(ofSize: 12)
             note.textColor = muted
             note.isEditable = false
@@ -439,13 +604,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             note.drawsBackground = false
             note.isBordered = false
             box.addSubview(note)
-            if draft.isStaticPhoto {
-                let vivBtn = Pill(title: "✨ 一键开启 2.5D 活体画境", target: self, action: #selector(enableVivify))
+            if staticPhoto {
+                let vivBtn = Pill(title: "开启 2.5D 活体画境", target: self, action: #selector(enableVivify))
                 vivBtn.isBordered = false
-                vivBtn.frame = NSRect(x: 16, y: 78, width: 210, height: 32)
+                vivBtn.frame = NSRect(x: 14, y: 80, width: 176, height: 30)
                 vivBtn.update(true)
                 box.addSubview(vivBtn)
+            } else if vivified {
+                let backBtn = Pill(title: "切回静态图片模式", target: self, action: #selector(disableVivify))
+                backBtn.isBordered = false
+                backBtn.frame = NSRect(x: 14, y: 80, width: 148, height: 28)
+                backBtn.update(false)
+                box.addSubview(backBtn)
             }
+            schemaNaturalHeight = boxHeight + 6
             return
         }
 
@@ -500,6 +672,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 schemaHost.addSubview(slider)
                 let valField = schemaHost.label("\(Int(round(curV)))%", NSRect(x: w - 68, y: y + 5, width: 64, height: 22), 13)
                 valField.alignment = .right
+                valField.textColor = textPrimary
                 schemaValueLabels[ctrl.id] = valField
                 y += 36
 
@@ -515,7 +688,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             schemaHost.addSubview(backBtn)
             y += 38
         }
-        schemaHost.frame = NSRect(x: 0, y: 0, width: w, height: max(schemaScroll.frame.height, y + 6))
+        schemaNaturalHeight = y + 6
+        schemaHost.frame = NSRect(x: 0, y: 0, width: w,
+                                  height: max(schemaScroll.frame.height, schemaNaturalHeight))
     }
 
     @objc func enableVivify() {
@@ -535,6 +710,46 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         next[key] = value
         draft.props = next
         preview.setSceneProps(next)
+        syncApplyState()
+    }
+
+    func syncApplyState() {
+        guard applyState != nil else { return }
+        let applied = !desktops.isEmpty && isMatchingActive(draft)
+        let color = applied ? mint : pending
+        applyDot.layer?.backgroundColor = color.cgColor
+        applyState.stringValue = applied ? "已应用" : "未应用"
+        applyState.textColor = color
+    }
+
+    func updateInspectorCopy() {
+        guard panelTitle != nil else { return }
+        let title: String
+        let hint: String
+        switch tab {
+        case 0:
+            title = "场景选项"
+            if draft.isVivifiedPhoto && currentSchema.controls.isEmpty {
+                hint = "正在载入专属选项，或可切回静态图片模式"
+            } else if draft.isStaticPhoto && !draft.isVivifiedPhoto {
+                hint = "为静态照片加入景深、光线与动态层次"
+            } else if !currentSchema.controls.isEmpty {
+                hint = "这份壁纸的专属设置，改动会实时呈现在预览中"
+            } else {
+                hint = "切换到「动效」「鼠标」或「光照」，继续调整画面气质"
+            }
+        case 1:
+            title = "氛围动效"
+            hint = "选择粒子效果，再用滑杆调整速度与强度"
+        case 2:
+            title = "鼠标交互"
+            hint = "决定指针在画面中留下怎样的轨迹与视角反馈"
+        default:
+            title = "光照氛围"
+            hint = "调整整体明暗，点选画面中的光源后继续编辑"
+        }
+        panelTitle.stringValue = title
+        panelHint.stringValue = hint
     }
 
     @objc func schemaToggleClicked(_ sender: Pill) {
@@ -563,6 +778,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func tools() {
         let m = layoutMetrics()
+        updateInspectorCopy()
         for t in tabs { t.update(t.tag == tab) }
         pins.isHidden = tab != 3
         pins.show(draft, image: preview.sourceImage)
@@ -577,30 +793,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 values[i].isHidden = true
             }
             rebuildSchemaPanel()
+            fitWorkspaceLayout(m)
+            syncApplyState()
             return
         }
 
+        fitWorkspaceLayout(m)
         let sub = tab - 1 // 0: 动效, 1: 鼠标, 2: 光照
         let c = draft.controls
         let names = [effects, trails, lights][sub]
         let point = pins.sources.isEmpty ? PointLight() : pins.sources[pins.selected]
         let choice = [draft.effect, c.trail, pins.sources.isEmpty ? -1 : point.tone][sub]
         let columns = sub == 0 ? 6 : 5
-        let step = floor((m.rw + 8) / CGFloat(columns))
-        let optionsY = m.h - 222
+        let contentX = m.rx + 14
+        let contentW = m.rw - 28
+        let contentTop = inspector.frame.minY + 32
+        let step = floor((contentW + 8) / CGFloat(columns))
+        let optionsY = contentTop
         for (i, b) in options.enumerated() {
             b.isHidden = i >= names.count
             guard !b.isHidden else { continue }
             b.isEnabled = sub != 2 || i != 0 || !pins.sources.isEmpty
             b.title = names[i]
-            b.frame = NSRect(x: m.rx + CGFloat(i % columns) * step,
-                             y: optionsY + CGFloat(i / columns) * 36,
+            b.frame = NSRect(x: contentX + CGFloat(i % columns) * step,
+                             y: optionsY + CGFloat(i / columns) * 34,
                              width: step - 8, height: 30)
             b.update(i == choice)
         }
         let captions = [["动效速度", "粒子强度"], ["轨迹大小", "轨迹长度", "视角跟随"], ["光照强度", "光照范围", "画面亮度"]][sub]
         let settings = [[draft.speed, draft.strength], [c.size, c.length, c.depth], [point.power, point.reach, draft.light]][sub]
-        let barsBaseY = m.h - 171
+        let optionRows = sub == 0 ? 2 : 1
+        let barsBaseY = contentTop + CGFloat(optionRows) * 34 + 4
         for i in 0...2 {
             let hidden = i >= settings.count
             bars[i].isEnabled = sub != 2 || i == 2 || !pins.sources.isEmpty
@@ -608,16 +831,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             labels[i].isHidden = hidden
             values[i].isHidden = hidden
             guard !hidden else { continue }
-            let row = barsBaseY + CGFloat((sub == 0 ? i + 1 : i) * 34)
-            labels[i].frame = NSRect(x: m.rx, y: row, width: 84, height: 22)
-            bars[i].frame = NSRect(x: m.rx + 87, y: row - 2, width: max(180, m.rw - 158), height: 24)
-            values[i].frame = NSRect(x: m.rx + m.rw - 70, y: row, width: 70, height: 22)
+            let row = barsBaseY + CGFloat(i * 32)
+            labels[i].frame = NSRect(x: contentX, y: row, width: 84, height: 22)
+            bars[i].frame = NSRect(x: contentX + 84, y: row - 1, width: max(160, contentW - 152), height: 24)
+            values[i].frame = NSRect(x: contentX + contentW - 60, y: row, width: 60, height: 22)
             labels[i].stringValue = captions[i]
             bars[i].minValue = sub == 0 && i == 0 ? 25 : (sub == 2 && i == 2 ? 15 : 0)
             bars[i].maxValue = sub == 0 && i == 0 ? 200 : 100
             bars[i].integerValue = settings[i]
             values[i].stringValue = "\(settings[i])%"
         }
+        syncApplyState()
     }
 
     @objc func adjust() {
@@ -758,9 +982,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func isMatchingActive(_ scene: Scene) -> Bool {
         guard let active = data.active else { return false }
-        return active.file == scene.file
-            && active.isVivifiedPhoto == scene.isVivifiedPhoto
-            && active.sceneProps == scene.sceneProps
+        // Names are library labels, not playback settings. Ignore them so a
+        // renamed copy with identical settings still counts as applied.
+        var left = active
+        var right = scene
+        left.name = ""
+        right.name = ""
+        return left == right
     }
 
     private func applySceneToLockScreen(_ scene: Scene,
@@ -951,6 +1179,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             status.stringValue = statusNotice ?? "当前使用系统壁纸"
         }
+        let dotColor: NSColor
+        if data.active == nil || !active {
+            dotColor = idleDot
+        } else if data.paused || suspended {
+            dotColor = pending
+        } else {
+            dotColor = mint
+        }
+        statusDot.layer?.backgroundColor = dotColor.cgColor
+        syncApplyState()
 
         let desktopRunning = active && !(suspended || data.paused) && (data.active?.isDynamic == true)
         let previewRunning = !previewPaused && draft.isDynamic
