@@ -262,14 +262,15 @@ namespace Luminous
 
         void SetupTray()
         {
-            // The redesigned tray menu is opened by a primary click. Do not
-            // assign a ContextMenuStrip, otherwise Windows also opens the old
-            // WinForms menu on right click.
+            // Left click brings the editor forward; right click opens the
+            // custom WPF tray menu. Keep ContextMenuStrip null so Windows does
+            // not pop the legacy WinForms menu on right click.
             tray.ContextMenuStrip = null;
             tray.Text = "Luminous · 流光壁纸";
             tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
             tray.MouseUp += (o, e) => {
-                if (e.Button == Forms.MouseButtons.Left) ShowTrayMenu();
+                if (e.Button == Forms.MouseButtons.Left) Run(Reveal);
+                else if (e.Button == Forms.MouseButtons.Right) ShowTrayMenu();
             };
             tray.Visible = true;
         }
@@ -285,19 +286,14 @@ namespace Luminous
             bool attached = desktop.Attached && store.Active != null;
             bool running = attached && !store.Paused;
             string status = !attached ? "未应用" : store.Paused ? "已暂停" : "运行中";
-            string lockName = LockScreenManager.Shared.CurrentName;
-            if (!string.IsNullOrEmpty(lockName) && LockScreenManager.Shared.IsDynamicLockScreen)
-                lockName += "（动态）";
-            bool canSetDesktopLock = store.Active != null;
             bool canRestoreLock = LockScreenManager.Shared.CanRestore;
             TrayMenu menu = null;
             menu = new TrayMenu(running, store.Paused, attached, status,
-                lockName, canSetDesktopLock, canRestoreLock,
+                canRestoreLock,
                 () => Run(Reveal),
                 () => Run(OpenSettings),
                 () => Run(Toggle),
                 () => Run(Stop),
-                () => Run(SetActiveDesktopAsLockScreen),
                 () => Run(RestoreOriginalLockScreen),
                 () => { exiting = true; Close(); });
             trayMenu = menu;
@@ -1568,12 +1564,6 @@ namespace Luminous
         {
             ApplyCore();
             FlashStatus("已应用到壁纸", 3.5);
-        }
-
-        void SetActiveDesktopAsLockScreen()
-        {
-            if (store.Active == null) return;
-            ApplySceneToLockScreenAsync(store.Active, true, IsMatchingActive(draft), false, "已更新锁屏");
         }
 
         void ApplyToDesktopAndLockScreen()

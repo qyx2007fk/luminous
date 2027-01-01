@@ -135,14 +135,11 @@ namespace Luminous
         readonly bool paused;
         readonly bool canToggle;
         readonly string statusText;
-        readonly string lockScreenName;
-        readonly bool canSetDesktopLock;
         readonly bool canRestoreLock;
         readonly Action openAction;
         readonly Action settingsAction;
         readonly Action toggleAction;
         readonly Action restoreAction;
-        readonly Action setDesktopLockAction;
         readonly Action restoreLockAction;
         readonly Action exitAction;
         readonly DispatcherTimer dismissTimer = new DispatcherTimer {
@@ -151,22 +148,19 @@ namespace Luminous
         bool dismissReady, actionTaken;
 
         public TrayMenu(bool running, bool paused, bool canToggle, string statusText,
-            string lockScreenName, bool canSetDesktopLock, bool canRestoreLock,
+            bool canRestoreLock,
             Action open, Action settings, Action toggle, Action restore,
-            Action setDesktopLock, Action restoreLock, Action exit)
+            Action restoreLock, Action exit)
         {
             this.running = running;
             this.paused = paused;
             this.canToggle = canToggle;
             this.statusText = statusText ?? "";
-            this.lockScreenName = lockScreenName;
-            this.canSetDesktopLock = canSetDesktopLock;
             this.canRestoreLock = canRestoreLock;
             openAction = open;
             settingsAction = settings;
             toggleAction = toggle;
             restoreAction = restore;
-            setDesktopLockAction = setDesktopLock;
             restoreLockAction = restoreLock;
             exitAction = exit;
 
@@ -264,9 +258,6 @@ namespace Luminous
                 !canToggle ? "当前没有应用到桌面的壁纸" : null));
             stack.Children.Add(BuildItem("恢复系统桌面", "desktop", restoreAction, itemStyle, text, icon, false, false, null));
             stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
-            stack.Children.Add(BuildSectionLabel("锁屏壁纸 · " + (string.IsNullOrEmpty(lockScreenName) ? "系统默认" : lockScreenName), muted));
-            stack.Children.Add(BuildItem("将当前桌面设为锁屏", "lock", setDesktopLockAction, itemStyle, text, icon,
-                !canSetDesktopLock, false, !canSetDesktopLock ? "当前没有应用到桌面的壁纸" : null));
             stack.Children.Add(BuildItem("还原原系统锁屏", "restore", restoreLockAction, itemStyle, text, icon,
                 !canRestoreLock, false, !canRestoreLock ? "尚未修改过系统锁屏" : null));
             stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
