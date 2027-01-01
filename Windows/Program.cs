@@ -47,7 +47,7 @@ namespace Luminous
         readonly List<Desktop> retiring = new List<Desktop>();
         readonly Grid root;
         Grid previewHost, previewStage, headerBar, contentGrid;
-        Border previewSlot;
+        Border previewSlot, workspaceFrame;
         readonly Wallpaper preview = new Wallpaper();
         readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
         TrayMenu trayMenu;
@@ -123,8 +123,12 @@ namespace Luminous
             using (var stream = Images.Open("Editor.xaml")) root = (Grid)XamlReader.Load(stream);
             Content = root;
             Get<Image>("Logo").Source = Icon;
-            var workspace = Get<Grid>("WorkspaceGrid");
-            workspace.SizeChanged += (o, e) => ScheduleWorkspaceFit();
+            workspaceFrame = Get<Border>("WorkspaceFrame");
+            // Track the card that hosts the workspace instead of the workspace
+            // grid itself: the grid holds pixel-sized preview rows and can be
+            // inflated by its own overflow, especially right after a maximized
+            // window is restored. The card always follows the window.
+            workspaceFrame.SizeChanged += (o, e) => ScheduleWorkspaceFit();
             previewStage = Get<Grid>("PreviewStage");
             previewHost = Get<Grid>("PreviewHost");
             previewSlot = Get<Border>("PreviewSlot");
@@ -1011,7 +1015,10 @@ namespace Luminous
         void FitWorkspace()
         {
             var workspace = Get<Grid>("WorkspaceGrid");
-            double available = workspace.ActualHeight - 48 - 54;
+            double inner = workspaceFrame.ActualHeight
+                - workspaceFrame.BorderThickness.Top - workspaceFrame.BorderThickness.Bottom
+                - workspaceFrame.Padding.Top - workspaceFrame.Padding.Bottom;
+            double available = inner - 48 - 54;
             if (available <= 0) return;
             double desired = DesiredInspectorHeight();
             // Keep the familiar default/minimum proportions as the lower bound;
