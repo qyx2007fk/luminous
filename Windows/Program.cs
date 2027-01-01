@@ -298,7 +298,6 @@ namespace Luminous
                 () => Run(Toggle),
                 () => Run(Stop),
                 () => Run(SetActiveDesktopAsLockScreen),
-                () => Run(PickImageForLockScreen),
                 () => Run(RestoreOriginalLockScreen),
                 () => { exiting = true; Close(); });
             trayMenu = menu;
@@ -1431,10 +1430,10 @@ namespace Luminous
 
         void ApplyWallpaper()
         {
-            ApplyCore(store.Settings.SyncLockScreenOnApply);
+            ApplyToDesktopAndLockScreen();
         }
 
-        void ApplyCore(bool syncLock)
+        void ApplyCore()
         {
             var previous = store.Active;
             bool paused = store.Paused;
@@ -1443,8 +1442,6 @@ namespace Luminous
             try { Mount(applied); }
             catch { store.Paused = paused; throw; }
             if (previous != null) store.DiscardUnused(previous.FileName);
-            if (syncLock)
-                ApplySceneToLockScreenAsync(applied, true, true, true, "桌面与锁屏已同步");
         }
 
         void FlashStatus(string text, double seconds)
@@ -1532,13 +1529,16 @@ namespace Luminous
             string lockName = LockScreenManager.Shared.CurrentName;
             if (!string.IsNullOrEmpty(lockName) && LockScreenManager.Shared.IsDynamicLockScreen)
                 lockName += "（动态）";
+            bool canRestoreWallpaper = store.Active != null || desktop.Attached;
             LockScreenMenu menu = null;
             menu = new LockScreenMenu(this,
                 lockName,
+                canRestoreWallpaper,
                 LockScreenManager.Shared.CanRestore,
+                () => Run(ApplyWallpaperOnly),
                 () => Run(SetDraftAsLockScreen),
-                () => Run(PickImageForLockScreen),
                 () => Run(ApplyToDesktopAndLockScreen),
+                () => Run(RestoreSystemWallpaper),
                 () => Run(RestoreOriginalLockScreen));
             lockScreenMenu = menu;
             menu.Closed += (o, e) => { if (ReferenceEquals(lockScreenMenu, menu)) lockScreenMenu = null; };
@@ -1561,7 +1561,13 @@ namespace Luminous
 
         void SetDraftAsLockScreen()
         {
-            ApplySceneToLockScreenAsync(draft, IsMatchingActive(draft), true, false, "已更新锁屏");
+            ApplySceneToLockScreenAsync(draft, IsMatchingActive(draft), true, false, "已应用到锁屏");
+        }
+
+        void ApplyWallpaperOnly()
+        {
+            ApplyCore();
+            FlashStatus("已应用到壁纸", 3.5);
         }
 
         void SetActiveDesktopAsLockScreen()
@@ -1572,36 +1578,15 @@ namespace Luminous
 
         void ApplyToDesktopAndLockScreen()
         {
-            ApplyCore(false);
+            ApplyCore();
             if (store.Active == null) return;
-            ApplySceneToLockScreenAsync(store.Active, true, true, false, "桌面与锁屏已更新");
+            ApplySceneToLockScreenAsync(store.Active, true, true, false, "壁纸与锁屏已更新");
         }
 
-        async void PickImageForLockScreen()
+        void RestoreSystemWallpaper()
         {
-            var picker = new OpenFileDialog {
-                Title = "选择任意高清图片作为 Windows 锁屏壁纸（不影响 Luminous 动态桌面）",
-                Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp;*.heic;*.heif|所有文件|*.*"
-            };
-            bool? ok = (IsVisible && WindowState != WindowState.Minimized)
-                ? picker.ShowDialog(this)
-                : picker.ShowDialog();
-            if (ok != true) return;
-            FlashStatus("正在更新锁屏壁纸…", 0);
-            try
-            {
-                string label = await LockScreenManager.Shared.ApplyImageFileAsync(picker.FileName, null);
-                if (exiting || label == null) return;
-                FlashStatus("已更新锁屏  ·  " + label, 3.5);
-            }
-            catch (Exception ex)
-            {
-                if (exiting) return;
-                statusNotice = null;
-                statusNoticeTimer.Stop();
-                Refresh();
-                ReportError(ex);
-            }
+            Stop();
+            FlashStatus("已还原系统壁纸", 3.5);
         }
 
         async void RestoreOriginalLockScreen()

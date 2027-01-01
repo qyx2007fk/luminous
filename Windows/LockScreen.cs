@@ -310,32 +310,6 @@ namespace Luminous
             return 1.0;
         }
 
-        public async Task<string> ApplyImageFileAsync(string sourcePath, string displayName)
-        {
-            if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
-                throw new FileNotFoundException("找不到所选图片文件。", sourcePath);
-
-            int token = ++activeToken;
-            if (activeCapturer != null)
-            {
-                activeCapturer.Cancel();
-                activeCapturer = null;
-            }
-
-            string label = string.IsNullOrEmpty(displayName)
-                ? Path.GetFileNameWithoutExtension(sourcePath)
-                : displayName;
-
-            BitmapSource loaded = await Task.Run(() => LoadImageWithOrientation(sourcePath, 5120));
-            if (token != activeToken) return null;
-            if (loaded == null)
-                throw new InvalidDataException("无法读取所选图片文件，请选择 PNG / JPG / BMP / TIFF / WebP 图片。");
-
-            BitmapSource flat = FlattenOpaque(loaded) ?? loaded;
-            await ApplyBitmapInternalAsync(flat, label, token, null);
-            return token == activeToken ? label : null;
-        }
-
         public async Task<string> ApplySceneAsync(Scene scene, Wallpaper liveWallpaper, Wallpaper previewWallpaper)
         {
             if (scene == null) throw new ArgumentNullException("scene");
@@ -1190,28 +1164,6 @@ namespace Luminous
                 }
             }
             catch (Exception) { }
-        }
-
-        static BitmapSource LoadImageWithOrientation(string sourcePath, int maxSize)
-        {
-            try
-            {
-                int orientation = 1;
-                using (var stream = File.OpenRead(sourcePath))
-                {
-                    orientation = Images.ReadOrientation(stream);
-                    if (orientation == 1) orientation = Images.ReadWicOrientation(stream);
-                }
-                BitmapSource decoded;
-                using (var stream = File.OpenRead(sourcePath))
-                    decoded = Images.Decode(stream, maxSize);
-                return Images.Rotate(decoded, orientation);
-            }
-            catch (Exception ex)
-            {
-                Diag.Log("lockscreen", "LoadImageWithOrientation failed: " + ex.Message);
-                return null;
-            }
         }
 
         static byte[] EncodePng(BitmapSource bitmap)

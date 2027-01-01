@@ -17,7 +17,6 @@ namespace Luminous
         public bool PauseOnLowPower = true;
         public bool PausePreviewHidden = true;
         public bool RestoreOnLaunch = true;
-        public bool SyncLockScreenOnApply = false;
         public bool LaunchAtLogin = false;
 
         public static readonly int[] FpsChoices = { 30, 60, 120 };
@@ -83,7 +82,6 @@ namespace Luminous
         CheckBox lowPowerBox;
         CheckBox previewBox;
         CheckBox restoreBox;
-        CheckBox syncLockBox;
         CheckBox launchBox;
         bool syncing;
 
@@ -214,7 +212,6 @@ namespace Luminous
             lowPowerBox = MakeToggle(power, "离电且低电量时自动暂停壁纸", 10);
             previewBox = MakeToggle(power, "隐藏或最小化编辑器时暂停预览画面", 10);
             restoreBox = MakeToggle(power, "启动时自动恢复上次应用的桌面壁纸", 10);
-            syncLockBox = MakeToggle(power, "应用桌面壁纸时自动同步锁屏壁纸", 10);
             launchBox = MakeToggle(power, "开机登录时在后台自动启动 Luminous", 10);
             root.Children.Add(Card(power, 12));
 
@@ -264,7 +261,6 @@ namespace Luminous
             lowPowerBox.IsChecked = prefs.PauseOnLowPower;
             previewBox.IsChecked = prefs.PausePreviewHidden;
             restoreBox.IsChecked = prefs.RestoreOnLaunch;
-            syncLockBox.IsChecked = prefs.SyncLockScreenOnApply;
             launchBox.IsChecked = prefs.LaunchAtLogin;
             syncing = false;
         }
@@ -277,7 +273,6 @@ namespace Luminous
             prefs.PauseOnLowPower = lowPowerBox.IsChecked == true;
             prefs.PausePreviewHidden = previewBox.IsChecked == true;
             prefs.RestoreOnLaunch = restoreBox.IsChecked == true;
-            prefs.SyncLockScreenOnApply = syncLockBox.IsChecked == true;
             prefs.LaunchAtLogin = launchBox.IsChecked == true;
             Emit();
         }

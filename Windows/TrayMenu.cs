@@ -143,7 +143,6 @@ namespace Luminous
         readonly Action toggleAction;
         readonly Action restoreAction;
         readonly Action setDesktopLockAction;
-        readonly Action pickLockImageAction;
         readonly Action restoreLockAction;
         readonly Action exitAction;
         readonly DispatcherTimer dismissTimer = new DispatcherTimer {
@@ -154,7 +153,7 @@ namespace Luminous
         public TrayMenu(bool running, bool paused, bool canToggle, string statusText,
             string lockScreenName, bool canSetDesktopLock, bool canRestoreLock,
             Action open, Action settings, Action toggle, Action restore,
-            Action setDesktopLock, Action pickLockImage, Action restoreLock, Action exit)
+            Action setDesktopLock, Action restoreLock, Action exit)
         {
             this.running = running;
             this.paused = paused;
@@ -168,7 +167,6 @@ namespace Luminous
             toggleAction = toggle;
             restoreAction = restore;
             setDesktopLockAction = setDesktopLock;
-            pickLockImageAction = pickLockImage;
             restoreLockAction = restoreLock;
             exitAction = exit;
 
@@ -269,7 +267,6 @@ namespace Luminous
             stack.Children.Add(BuildSectionLabel("锁屏壁纸 · " + (string.IsNullOrEmpty(lockScreenName) ? "系统默认" : lockScreenName), muted));
             stack.Children.Add(BuildItem("将当前桌面设为锁屏", "lock", setDesktopLockAction, itemStyle, text, icon,
                 !canSetDesktopLock, false, !canSetDesktopLock ? "当前没有应用到桌面的壁纸" : null));
-            stack.Children.Add(BuildItem("从本地选图设为锁屏…", "image", pickLockImageAction, itemStyle, text, icon, false, false, null));
             stack.Children.Add(BuildItem("还原原系统锁屏", "restore", restoreLockAction, itemStyle, text, icon,
                 !canRestoreLock, false, !canRestoreLock ? "尚未修改过系统锁屏" : null));
             stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
@@ -608,8 +605,9 @@ namespace Luminous
         }
     }
 
-    // Dark-themed popup menu anchored above the Editor's "锁屏壁纸 ▾" button,
-    // matching macOS v3.3's bottom-bar lock screen menu actions 1:1.
+    // Dark-themed popup menu anchored above the caret of the Editor's
+    // "应用到壁纸和锁屏" split button: separate wallpaper / lock-screen
+    // targets and independent restore actions.
     sealed class LockScreenMenu : Window
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -646,11 +644,12 @@ namespace Luminous
         };
         bool dismissReady, actionTaken;
 
-        public LockScreenMenu(Window owner, string currentName, bool canRestore,
-            Action setDraft, Action pickImage, Action applyBoth, Action restoreOriginal)
+        public LockScreenMenu(Window owner, string currentName, bool canRestoreWallpaper, bool canRestore,
+            Action applyWallpaper, Action applyLockScreen, Action applyBoth,
+            Action restoreWallpaper, Action restoreOriginal)
         {
             if (owner != null && owner.IsVisible) Owner = owner;
-            Title = "锁屏壁纸";
+            Title = "壁纸与锁屏";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -682,7 +681,8 @@ namespace Luminous
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             };
 
-            BuildContent(currentName, canRestore, setDraft, pickImage, applyBoth, restoreOriginal);
+            BuildContent(currentName, canRestoreWallpaper, canRestore, applyWallpaper,
+                applyLockScreen, applyBoth, restoreWallpaper, restoreOriginal);
         }
 
         protected override void OnClosed(EventArgs e)
@@ -691,8 +691,9 @@ namespace Luminous
             base.OnClosed(e);
         }
 
-        void BuildContent(string currentName, bool canRestore,
-            Action setDraft, Action pickImage, Action applyBoth, Action restoreOriginal)
+        void BuildContent(string currentName, bool canRestoreWallpaper, bool canRestore,
+            Action applyWallpaper, Action applyLockScreen, Action applyBoth,
+            Action restoreWallpaper, Action restoreOriginal)
         {
             TrayPalette p = TrayPalette.Dark();
             SolidColorBrush surface = new SolidColorBrush(p.Surface);
@@ -736,12 +737,13 @@ namespace Luminous
             stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 2, 6, 4)));
 
             Style itemStyle = TrayMenu.BuildItemStyle(hover, pressed, accent);
-            stack.Children.Add(MakeItem("将当前壁纸设为锁屏", "lock", setDraft, itemStyle, text, icon, false, null));
-            stack.Children.Add(MakeItem("从本地选图设为锁屏…", "image", pickImage, itemStyle, text, icon, false, null));
+            stack.Children.Add(MakeItem("仅应用到壁纸", "desktop", applyWallpaper, itemStyle, text, icon, false, null));
+            stack.Children.Add(MakeItem("仅应用到锁屏", "lock", applyLockScreen, itemStyle, text, icon, false, null));
+            stack.Children.Add(MakeItem("同时应用到壁纸和锁屏", "sync", applyBoth, itemStyle, accent, accent, false, null));
             stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 4, 6, 4)));
-            stack.Children.Add(MakeItem("同时应用到桌面与锁屏", "sync", applyBoth, itemStyle, accent, accent, false, null));
-            stack.Children.Add(TrayMenu.BuildDivider(divider, new Thickness(6, 4, 6, 4)));
-            stack.Children.Add(MakeItem("还原原系统锁屏", "restore", restoreOriginal, itemStyle, text, icon, !canRestore,
+            stack.Children.Add(MakeItem("还原系统壁纸", "restore", restoreWallpaper, itemStyle, text, icon, !canRestoreWallpaper,
+                !canRestoreWallpaper ? "当前没有应用到桌面的壁纸" : null));
+            stack.Children.Add(MakeItem("还原系统锁屏", "restore", restoreOriginal, itemStyle, text, icon, !canRestore,
                 !canRestore ? "尚未修改过系统锁屏" : null));
         }
 

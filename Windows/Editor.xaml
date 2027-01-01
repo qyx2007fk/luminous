@@ -101,6 +101,75 @@
             </Setter>
         </Style>
 
+        <Style x:Key="SplitApplyBase" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="12.5"/>
+        </Style>
+
+        <Style x:Key="SplitApplyMain" TargetType="{x:Type Button}" BasedOn="{StaticResource SplitApplyBase}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="11,0,0,11" x:Name="Body"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="#93F2DD"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="#62CDB6"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="#8CF0D9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Body" Property="Opacity" Value=".45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SplitApplyArrow" TargetType="{x:Type Button}" BasedOn="{StaticResource SplitApplyBase}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="0,11,11,0" x:Name="Body"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="#93F2DD"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="#62CDB6"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="#8CF0D9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Body" Property="Opacity" Value=".45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="CardButton" TargetType="Button">
             <Setter Property="Background" Value="#18232F"/>
             <Setter Property="BorderBrush" Value="#263547"/>
@@ -405,11 +474,15 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Name="Save" Width="88" Height="38" Padding="4,0" FontSize="12.5"
                                 Background="#151E2A">保存副本</Button>
-                        <Button Name="LockScreen" Width="102" Height="38" Margin="8,0" Padding="4,0" FontSize="12.5"
-                                Background="#151E2A">锁屏壁纸 ▾</Button>
-                        <Button Name="Apply" Width="122" Height="38" Padding="4,0" FontSize="12.5"
-                                Background="{StaticResource Mint}" BorderBrush="{StaticResource Mint}"
-                                Foreground="{StaticResource Ink}">应用到桌面</Button>
+                        <Border Height="38" CornerRadius="11" Background="{StaticResource Mint}" Margin="8,0,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Name="Apply" Style="{StaticResource SplitApplyMain}" Width="146"
+                                        ToolTip="同时应用到桌面壁纸与系统锁屏">应用到壁纸和锁屏</Button>
+                                <Border Width="1" Background="#3D0B1119" Margin="0,10"/>
+                                <Button Name="LockScreen" Style="{StaticResource SplitApplyArrow}" Width="32"
+                                        ToolTip="仅应用到壁纸或锁屏，以及还原系统壁纸与锁屏">▾</Button>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Grid>
             </Grid>
