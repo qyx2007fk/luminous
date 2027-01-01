@@ -312,7 +312,7 @@
         </StackPanel>
         <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
                 Background="#111A25" BorderBrush="#27384A" BorderThickness="1" CornerRadius="15"
-                Padding="13,6,16,6" Margin="0,0,14,0">
+                Padding="13,6,16,6" Margin="0,0,14,0" ToolTip="当前桌面壁纸与系统锁屏的状态">
             <StackPanel Orientation="Horizontal">
                 <Ellipse Name="StatusDot" Width="7" Height="7" Fill="{StaticResource Mint}"
                          Margin="0,0,8,0" VerticalAlignment="Center"/>

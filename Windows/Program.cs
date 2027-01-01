@@ -1652,9 +1652,14 @@ namespace Luminous
             button.IsEnabled = desktop.Attached;
             button.Content = store.Paused ? "继续播放" : "暂停播放";
             string mode = store.Paused ? "已暂停" : focusPause ? "专注暂停" : suspended ? "节能暂停" : "桌面";
-            string fallbackStatus = store.Active == null ? "当前使用系统壁纸"
+            string desktopStatus = store.Active == null ? "桌面 · 系统壁纸"
                 : desktop.Attached ? mode + "  ·  " + store.Active.Name : "桌面未连接，请重新应用";
-            Get<TextBlock>("Status").Text = statusNotice ?? fallbackStatus;
+            // The primary action now targets both the desktop wallpaper and the
+            // system lock screen, so the header capsule reports both states.
+            string lockName = LockScreenManager.Shared.CurrentName;
+            string lockStatus = string.IsNullOrEmpty(lockName) ? "锁屏 · 系统默认"
+                : "锁屏 · " + lockName + (LockScreenManager.Shared.IsDynamicLockScreen ? "（动态）" : "");
+            Get<TextBlock>("Status").Text = statusNotice ?? (desktopStatus + "  ｜  " + lockStatus);
             Brush statusBrush = store.Active == null || !desktop.Attached ? IdleDot
                 : (store.Paused || focusPause || suspended) ? Pending : Mint;
             Get<System.Windows.Shapes.Ellipse>("StatusDot").Fill = statusBrush;
