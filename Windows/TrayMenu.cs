@@ -257,8 +257,7 @@ namespace Luminous
                 paused ? "play" : "pause", toggleAction, itemStyle, text, icon, !canToggle, false,
                 !canToggle ? "当前没有应用到桌面的壁纸" : null));
             stack.Children.Add(BuildItem("恢复系统桌面", "desktop", restoreAction, itemStyle, text, icon, false, false, null));
-            stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
-            stack.Children.Add(BuildItem("还原原系统锁屏", "restore", restoreLockAction, itemStyle, text, icon,
+            stack.Children.Add(BuildItem("还原原系统锁屏", "lock", restoreLockAction, itemStyle, text, icon,
                 !canRestoreLock, false, !canRestoreLock ? "尚未修改过系统锁屏" : null));
             stack.Children.Add(BuildDivider(divider, new Thickness(6, 4, 6, 4)));
             stack.Children.Add(BuildItem("退出 Luminous", "exit", exitAction, dangerStyle, danger, danger, false, false, null));
